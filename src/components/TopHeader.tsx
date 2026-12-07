@@ -113,7 +113,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             type="button"
             onClick={onToggleTheme}
             aria-label={darkMode ? 'Switch to paper light mode' : 'Switch to ink dark mode'}
-            className="kagoj-bx kagoj-bx-press w-10 h-10 rounded-full flex items-center justify-center cursor-pointer shrink-0"
+            className="kagoj-bx kagoj-bx-press h-10 px-3 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer shrink-0 whitespace-nowrap"
             style={{
               backgroundColor: tokens.sun,
               color: '#111111',
@@ -121,7 +121,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               boxShadow: liteMode ? 'none' : `2px 2px 0 ${tokens.shadowColor}`,
             }}
           >
-            {darkMode ? <Sun size={18} strokeWidth={2.5} /> : <Moon size={18} strokeWidth={2.5} />}
+            {darkMode ? <Sun size={16} strokeWidth={2.5} /> : <Moon size={16} strokeWidth={2.5} />}
+            <span>{darkMode ? t.themeLightShort : t.themeDarkShort}</span>
           </button>
 
           <button

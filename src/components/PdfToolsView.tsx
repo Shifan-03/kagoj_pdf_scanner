@@ -4,9 +4,11 @@ import {
   ArrowRight,
   ArrowUpDown,
   Check,
+  GraduationCap,
   Layers,
   Lock,
   Minimize2,
+  Sparkles,
   Split,
   Trash2,
   Unlock,
@@ -14,21 +16,24 @@ import {
 } from 'lucide-react';
 import { PDFDocument } from 'pdf-lib';
 import type { DocRecord, Lang, QualityPreset, ToolType } from '../types/kagoj';
-import { processImageDataUrl } from '../utils/imageFilters';
+import { processImageBatch } from '../utils/imageFilters';
 import {
   buildPdfFromImages,
+  compressPdfToTargetSize,
   hashPassword,
   mergePdfBytes,
   qualityToJpegScale,
   reorderAndDeletePdfBytes,
   splitPdfBytes,
   verifyPassword,
+  type BinarySearchCompressionProgress,
 } from '../utils/pdfEngine';
 import {
   renderPdfPagesToDataUrls,
   renderSinglePdfPageDataUrl,
 } from '../utils/pdfRenderer';
 import { COPY, formatBytes, formatPages, type ThemeTokens } from '../utils/themeTokens';
+import { CoverPageBuilderModal } from './CoverPageBuilderModal';
 
 interface PdfToolsViewProps {
   tokens: ThemeTokens;
@@ -73,13 +78,21 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
   const [splitRange, setSplitRange] = useState('1-2');
 
   // Compress state
+  const [compressMode, setCompressMode] = useState<'target' | 'preset'>('target');
+  const [targetSizeMb, setTargetSizeMb] = useState<number>(1);
   const [compressQuality, setCompressQuality] = useState<QualityPreset>('low');
+  const [compressProgress, setCompressProgress] = useState<BinarySearchCompressionProgress | null>(null);
   const [compressResult, setCompressResult] = useState<{
     before: number;
     after: number;
     savedPct: number;
     doc: DocRecord;
+    summaryLabel?: string;
+    targetMet?: boolean;
   } | null>(null);
+
+  // Cover page modal state
+  const [coverModalOpen, setCoverModalOpen] = useState(false);
 
   // Reorder/Delete state
   const [pageOrder, setPageOrder] = useState<number[]>([]);
@@ -152,6 +165,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
     { id: 'merge', label: t.toolMergeTitle, color: tokens.sky, Icon: Layers },
     { id: 'split', label: t.toolSplitTitle, color: tokens.orange, Icon: Split },
     { id: 'compress', label: t.toolCompressTitle, color: tokens.violet, Icon: Minimize2 },
+    { id: 'cover', label: t.toolCoverTitle, color: tokens.sun, Icon: GraduationCap },
     { id: 'reorder', label: lang === 'bn' ? 'পেজ সাজাও' : 'Reorder', color: tokens.lime, Icon: ArrowUpDown },
     { id: 'lock', label: t.toolLockTitle, color: tokens.pink, Icon: Lock },
   ];
@@ -247,51 +261,114 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
   const runCompress = async () => {
     if (!selectedDoc) return;
     setErrorMsg(null);
+    setCompressProgress(null);
     setBusy(true);
     try {
-      const { jpegQuality, maxWidth } = qualityToJpegScale(compressQuality);
-      const reencoded: string[] = [];
-      for (let i = 0; i < selectedDoc.pageCount; i++) {
-        const srcImg =
-          selectedDoc.pageThumbnails[i] ||
-          (await renderSinglePdfPageDataUrl(selectedDoc.pdfBytes, i + 1, 1200));
-        const res = await processImageDataUrl(srcImg, {
-          mode: 'original',
-          brightness: 0,
-          contrast: 0,
-          rotation: 0,
-          crop: { x: 0, y: 0, w: 1, h: 1 },
-          maxWidth: Math.min(maxWidth, compressQuality === 'low' ? 760 : maxWidth),
-          quality: compressQuality === 'low' ? 0.34 : jpegQuality,
-        });
-        reencoded.push(res.dataUrl);
-      }
-      const compressedBytes = await buildPdfFromImages(reencoded, {
-        title: `${selectedDoc.title.replace(/\.pdf$/i, '')} (Compressed)`,
-      });
       const before = selectedDoc.sizeBytes;
-      const after = compressedBytes.byteLength;
-      const savedPct = before > after ? Math.round(((before - after) / before) * 100) : 0;
+      const baseTitle = `${selectedDoc.title.replace(/\.pdf$/i, '')} (Compressed)`;
 
-      const compressedDoc: DocRecord = {
-        id: `comp-${Date.now()}`,
-        title: `${selectedDoc.title.replace(/\.pdf$/i, '')}_compressed.pdf`,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-        pageCount: selectedDoc.pageCount,
-        sizeBytes: after,
-        accentColor: tokens.violet,
-        isLocked: false,
-        pageThumbnails: reencoded,
-        pdfBytes: compressedBytes,
-      };
-      onAddDoc(compressedDoc);
-      setCompressResult({ before, after, savedPct, doc: compressedDoc });
-      onShowToast(t.toastReady);
+      if (compressMode === 'target') {
+        const clampedMb = Math.max(0.15, Math.min(25, Number.isFinite(targetSizeMb) ? targetSizeMb : 1));
+        const targetBytes = Math.round(clampedMb * 1024 * 1024);
+
+        const rendered = await renderPdfPagesToDataUrls(selectedDoc.pdfBytes, {
+          targetWidth: 1600,
+          jpegQuality: 0.94,
+          maxPagesToRender: 60,
+        });
+        const sourceImages =
+          rendered.pageThumbnails.length > 0 ? rendered.pageThumbnails : selectedDoc.pageThumbnails;
+
+        const result = await compressPdfToTargetSize(selectedDoc.pdfBytes, {
+          targetBytes,
+          sourceImages,
+          title: baseTitle,
+          onProgress: (info) => setCompressProgress(info),
+        });
+
+        const after = result.pdfBytes.byteLength;
+        const savedPct = before > after ? Math.round(((before - after) / before) * 100) : 0;
+        const qualityPct = Math.round(result.finalQuality * 100);
+
+        const compressedDoc: DocRecord = {
+          id: `comp-${Date.now()}`,
+          title: `${selectedDoc.title.replace(/\.pdf$/i, '')}_under${clampedMb}MB.pdf`,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          pageCount: selectedDoc.pageCount,
+          sizeBytes: after,
+          accentColor: tokens.violet,
+          isLocked: false,
+          pageThumbnails: result.thumbnails,
+          pdfBytes: result.pdfBytes,
+        };
+        onAddDoc(compressedDoc);
+        setCompressResult({
+          before,
+          after,
+          savedPct,
+          doc: compressedDoc,
+          targetMet: result.targetMet,
+          summaryLabel: `${result.finalWidth}px · ${qualityPct}% JPEG (${result.attempts} passes)`,
+        });
+        onShowToast(
+          result.targetMet
+            ? lang === 'bn'
+              ? `${clampedMb} MB-এর নিচে কমপ্রেস সম্পন্ন!`
+              : `Compressed under ${clampedMb} MB!`
+            : t.toastReady
+        );
+      } else {
+        const { jpegQuality, maxWidth } = qualityToJpegScale(compressQuality);
+        const sourceImages: string[] = [];
+        for (let i = 0; i < selectedDoc.pageCount; i++) {
+          const srcImg =
+            selectedDoc.pageThumbnails[i] ||
+            (await renderSinglePdfPageDataUrl(selectedDoc.pdfBytes, i + 1, 1200));
+          sourceImages.push(srcImg);
+        }
+        const batchResults = await processImageBatch(
+          sourceImages.map((sourceDataUrl) => ({
+            sourceDataUrl,
+            options: {
+              mode: 'original',
+              brightness: 0,
+              contrast: 0,
+              rotation: 0,
+              crop: { x: 0, y: 0, w: 1, h: 1 },
+              maxWidth: Math.min(maxWidth, compressQuality === 'low' ? 760 : maxWidth),
+              quality: compressQuality === 'low' ? 0.34 : jpegQuality,
+            },
+          }))
+        );
+        const reencoded = batchResults.map((r) => r.dataUrl);
+        const compressedBytes = await buildPdfFromImages(reencoded, {
+          title: baseTitle,
+        });
+        const after = compressedBytes.byteLength;
+        const savedPct = before > after ? Math.round(((before - after) / before) * 100) : 0;
+
+        const compressedDoc: DocRecord = {
+          id: `comp-${Date.now()}`,
+          title: `${selectedDoc.title.replace(/\.pdf$/i, '')}_compressed.pdf`,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          pageCount: selectedDoc.pageCount,
+          sizeBytes: after,
+          accentColor: tokens.violet,
+          isLocked: false,
+          pageThumbnails: reencoded,
+          pdfBytes: compressedBytes,
+        };
+        onAddDoc(compressedDoc);
+        setCompressResult({ before, after, savedPct, doc: compressedDoc });
+        onShowToast(t.toastReady);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Compression failed');
     } finally {
       setBusy(false);
+      setCompressProgress(null);
     }
   };
 
@@ -359,7 +436,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
           <p className="text-xs sm:text-sm" style={{ color: tokens.muted }}>
             {lang === 'bn'
               ? 'সব PDF টুল ১০০% অফলাইন — ডিভাইসেই প্রসেস হয়।'
-              : 'All 5 PDF tools run offline on your device.'}
+              : 'All 6 PDF tools run offline on your device.'}
           </p>
         </div>
 
@@ -418,7 +495,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
         }}
       >
         {/* Document picker for single-doc tools */}
-        {activeTool !== 'merge' && (
+        {activeTool !== 'merge' && activeTool !== 'cover' && (
           <div className="space-y-2">
             <label className="text-xs font-bold uppercase tracking-wider block" style={{ color: tokens.muted }}>
               {lang === 'bn' ? 'ডকুমেন্ট বেছে নাও' : 'Select Document'}
@@ -581,36 +658,121 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
         {/* COMPRESS TOOL */}
         {activeTool === 'compress' && selectedDoc && (
           <div className="space-y-4">
-            <h2 className="text-xl font-bold">
-              {t.toolCompressTitle} · {t.toolCompressSub}
-            </h2>
-            <div className="grid grid-cols-3 gap-2">
-              {([
-                { id: 'low', title: lang === 'bn' ? 'বেশি কমপ্রেস' : 'High (Tiny)' },
-                { id: 'medium', title: lang === 'bn' ? 'ব্যালেন্সড' : 'Medium' },
-                { id: 'high', title: lang === 'bn' ? 'হালকা কমপ্রেস' : 'Light (Sharp)' },
-              ] as const).map((p) => (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xl font-bold">
+                {t.toolCompressTitle} · {t.toolCompressSub}
+              </h2>
+              <div className="inline-flex gap-1.5">
                 <button
-                  key={p.id}
                   type="button"
-                  onClick={() => setCompressQuality(p.id)}
-                  className="kagoj-bx h-11 px-2 rounded-full text-xs font-bold cursor-pointer"
+                  onClick={() => setCompressMode('target')}
+                  className="kagoj-bx h-8 px-3 rounded-full text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                   style={{
-                    backgroundColor: compressQuality === p.id ? tokens.violet : tokens.cardAlt,
-                    color: compressQuality === p.id ? '#111111' : tokens.text,
+                    backgroundColor: compressMode === 'target' ? tokens.lime : tokens.cardAlt,
+                    color: compressMode === 'target' ? '#111111' : tokens.text,
                     borderColor: tokens.inkBorder,
                   }}
                 >
-                  {p.title}
+                  <Sparkles size={12} />
+                  {lang === 'bn' ? 'LMS টার্গেট সাইজ' : 'LMS Target Size'}
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setCompressMode('preset')}
+                  className="kagoj-bx h-8 px-3 rounded-full text-[11px] font-bold cursor-pointer"
+                  style={{
+                    backgroundColor: compressMode === 'preset' ? tokens.violet : tokens.cardAlt,
+                    color: compressMode === 'preset' ? '#111111' : tokens.text,
+                    borderColor: tokens.inkBorder,
+                  }}
+                >
+                  {lang === 'bn' ? 'প্রিসেট' : 'Presets'}
+                </button>
+              </div>
             </div>
+
+            {compressMode === 'target' ? (
+              <div className="space-y-3">
+                <p className="text-xs font-medium" style={{ color: tokens.muted }}>
+                  {lang === 'bn'
+                    ? 'Google Classroom বা Moodle লিমিট অনুযায়ী টার্গেট বেছে নাও — লেখা ঝাপসা না করে অটো অপ্টিমাইজ হবে।'
+                    : 'Pick a Google Classroom / Moodle upload limit. Binary search finds the sharpest DPI & JPEG quality that fits.'}
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { mb: 1, label: '< 1 MB', sub: lang === 'bn' ? 'সর্বোচ্চ হালকা' : 'Strict LMS' },
+                    { mb: 2, label: '< 2 MB', sub: lang === 'bn' ? 'ক্লাসরুম সেরা' : 'Classroom' },
+                    { mb: 5, label: '< 5 MB', sub: lang === 'bn' ? 'হাই-রেজ' : 'Moodle HD' },
+                  ].map((opt) => {
+                    const active = targetSizeMb === opt.mb;
+                    return (
+                      <button
+                        key={opt.mb}
+                        type="button"
+                        onClick={() => setTargetSizeMb(opt.mb)}
+                        className="kagoj-bx py-2.5 px-2 rounded-2xl text-center cursor-pointer transition-transform active:scale-95"
+                        style={{
+                          backgroundColor: active ? tokens.violet : tokens.cardAlt,
+                          color: active ? '#111111' : tokens.text,
+                          borderColor: tokens.inkBorder,
+                        }}
+                      >
+                        <div className="text-sm font-bold">{opt.label}</div>
+                        <div className="text-[10px] font-semibold opacity-80">{opt.sub}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <label className="flex items-center gap-3 pt-1">
+                  <span className="text-xs font-bold shrink-0" style={{ color: tokens.muted }}>
+                    {lang === 'bn' ? 'কাস্টম (MB):' : 'Custom Limit (MB):'}
+                  </span>
+                  <input
+                    type="number"
+                    min={0.2}
+                    max={25}
+                    step={0.1}
+                    value={targetSizeMb}
+                    onChange={(e) => setTargetSizeMb(parseFloat(e.target.value) || 1)}
+                    className="kagoj-bx w-28 h-9 px-3 rounded-full text-xs font-bold tabular-nums"
+                    style={{
+                      backgroundColor: tokens.cardAlt,
+                      color: tokens.text,
+                      borderColor: tokens.inkBorder,
+                    }}
+                  />
+                </label>
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                {([
+                  { id: 'low', title: lang === 'bn' ? 'বেশি কমপ্রেস' : 'High (Tiny)' },
+                  { id: 'medium', title: lang === 'bn' ? 'ব্যালেন্সড' : 'Medium' },
+                  { id: 'high', title: lang === 'bn' ? 'হালকা কমপ্রেস' : 'Light (Sharp)' },
+                ] as const).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setCompressQuality(p.id)}
+                    className="kagoj-bx h-11 px-2 rounded-full text-xs font-bold cursor-pointer"
+                    style={{
+                      backgroundColor: compressQuality === p.id ? tokens.violet : tokens.cardAlt,
+                      color: compressQuality === p.id ? '#111111' : tokens.text,
+                      borderColor: tokens.inkBorder,
+                    }}
+                  >
+                    {p.title}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <button
               type="button"
               disabled={busy}
               onClick={runCompress}
-              className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
               style={{
                 backgroundColor: tokens.violet,
                 color: '#111111',
@@ -619,7 +781,19 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
               }}
             >
               <Minimize2 size={17} />
-              {busy ? 'Compressing...' : lang === 'bn' ? 'সাইজ কমাও' : 'Compress Now'}
+              {busy
+                ? compressProgress
+                  ? `${lang === 'bn' ? 'অপ্টিমাইজ' : 'Pass'} ${compressProgress.attempt}/${compressProgress.maxAttempts} · ${compressProgress.maxWidth}px (${formatBytes(compressProgress.currentBytes, lang)})`
+                  : lang === 'bn'
+                  ? 'কমপ্রেস হচ্ছে...'
+                  : 'Optimizing...'
+                : compressMode === 'target'
+                ? lang === 'bn'
+                  ? `< ${targetSizeMb} MB-এ ফিট করো`
+                  : `Smart Compress < ${targetSizeMb} MB`
+                : lang === 'bn'
+                ? 'সাইজ কমাও'
+                : 'Compress Now'}
             </button>
 
             {compressResult && (
@@ -631,7 +805,20 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                   borderColor: '#111111',
                 }}
               >
-                <div className="text-xs font-bold tracking-wider uppercase">COMPRESSED</div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold tracking-wider uppercase">
+                    {compressResult.targetMet === false
+                      ? lang === 'bn'
+                        ? 'সর্বনিম্ন সম্ভব সাইজ'
+                        : 'MINIMUM ACHIEVABLE'
+                      : 'COMPRESSED'}
+                  </div>
+                  {compressResult.summaryLabel && (
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white/80 border border-[#111111]">
+                      {compressResult.summaryLabel}
+                    </span>
+                  )}
+                </div>
                 <div className="text-2xl font-bold tracking-tight tabular-nums">
                   {formatBytes(compressResult.before, lang)} →{' '}
                   {formatBytes(compressResult.after, lang)}
@@ -656,6 +843,37 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                 </div>
               </div>
             )}
+          </div>
+        )}
+
+        {/* COVER PAGE BUILDER TOOL */}
+        {activeTool === 'cover' && (
+          <div className="space-y-4">
+            <h2 className="text-xl font-bold flex items-center gap-2">
+              <GraduationCap size={22} />
+              {t.toolCoverTitle} · {t.toolCoverSub}
+            </h2>
+            <p className="text-sm leading-relaxed" style={{ color: tokens.muted }}>
+              {lang === 'bn'
+                ? 'বিশ্ববিদ্যালয় বা কলেজের অ্যাসাইনমেন্টের জন্য পরিচ্ছন্ন কভার পেজ বানাও এবং যেকোনো স্ক্যান বা PDF-এর সামনে এক ট্যাপেই জুড়ে দাও।'
+                : 'Design a crisp academic cover page with your University, Course, Student ID, and Teacher details, then prepend it directly to any scanned note or PDF.'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setCoverModalOpen(true)}
+                className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+                style={{
+                  backgroundColor: tokens.sun,
+                  color: '#111111',
+                  borderColor: tokens.inkBorder,
+                  boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+                }}
+              >
+                <GraduationCap size={18} />
+                {lang === 'bn' ? 'কভার পেজ বানাও' : 'Open Cover Page Builder'}
+              </button>
+            </div>
           </div>
         )}
 
@@ -819,6 +1037,23 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
           </p>
         )}
       </div>
+
+      {coverModalOpen && (
+        <CoverPageBuilderModal
+          tokens={tokens}
+          liteMode={liteMode}
+          lang={lang}
+          docs={docs}
+          initialTargetDocId={selectedDoc?.id}
+          onClose={() => setCoverModalOpen(false)}
+          onCreateDoc={(newDoc) => {
+            onAddDoc(newDoc);
+            setCoverModalOpen(false);
+            onShowToast(t.toastReady);
+            onOpenViewer(newDoc);
+          }}
+        />
+      )}
     </div>
   );
 };

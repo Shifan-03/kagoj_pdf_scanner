@@ -1,9 +1,12 @@
-import type { AppSettings, DocRecord } from '../types/kagoj';
+import { createStore, del, entries, get, keys, set, setMany, type UseStore } from 'idb-keyval';
+import type { AppSettings, DocRecord, ScannedPage } from '../types/kagoj';
 
 const SETTINGS_KEY = 'kagoj_settings_v1';
-const DB_NAME = 'kagoj_offline_db';
-const STORE_NAME = 'documents';
-const DB_VERSION = 1;
+const MIGRATION_FLAG_KEY = 'kagoj_idb_migrated_v2';
+const LEGACY_DOC_LS_KEYS = ['kagoj_docs_v1', 'kagoj_documents', 'kagoj_saved_docs'];
+const LEGACY_IDB_NAME = 'kagoj_offline_db';
+const LEGACY_IDB_STORE = 'documents';
+const SCAN_HISTORY_KEY = 'active_scan_draft';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   darkMode: false,
@@ -15,75 +18,339 @@ export const DEFAULT_SETTINGS: AppSettings = {
   hasSeenOnboarding: false,
 };
 
+export interface ScanHistoryDraft {
+  updatedAt: number;
+  title: string;
+  pages: ScannedPage[];
+}
+
+// Each idb-keyval store gets its own DB name so version-1 objectStore creation never collides.
+let docsStoreInstance: UseStore | null = null;
+let settingsStoreInstance: UseStore | null = null;
+let historyStoreInstance: UseStore | null = null;
+
+// In-memory fallback for environments without IndexedDB (e.g. Node tests, restricted iframes)
+const memoryDocsFallback = new Map<string, DocRecord>();
+const memoryHistoryFallback = new Map<string, ScanHistoryDraft>();
+let memorySettingsCache: AppSettings | null = null;
+
+function hasIndexedDb(): boolean {
+  return typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
+}
+
+function getDocsStore(): UseStore {
+  if (!docsStoreInstance) {
+    docsStoreInstance = createStore('kagoj-documents-db', 'documents');
+  }
+  return docsStoreInstance;
+}
+
+function getSettingsStore(): UseStore {
+  if (!settingsStoreInstance) {
+    settingsStoreInstance = createStore('kagoj-settings-db', 'settings');
+  }
+  return settingsStoreInstance;
+}
+
+function getHistoryStore(): UseStore {
+  if (!historyStoreInstance) {
+    historyStoreInstance = createStore('kagoj-history-db', 'history');
+  }
+  return historyStoreInstance;
+}
+
+function normalizePdfBytes(raw: unknown): Uint8Array {
+  if (raw instanceof Uint8Array) return raw;
+  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+  if (ArrayBuffer.isView(raw)) {
+    return new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
+  }
+  if (Array.isArray(raw)) {
+    return new Uint8Array(raw);
+  }
+  if (typeof raw === 'string' && raw.length > 0) {
+    try {
+      const bin = atob(raw);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    } catch {
+      return new Uint8Array(0);
+    }
+  }
+  return new Uint8Array(0);
+}
+
+function normalizeDocRecord(raw: Partial<DocRecord> & { id: string }): DocRecord {
+  const pdfBytes = normalizePdfBytes(raw.pdfBytes);
+  return {
+    id: raw.id,
+    title: raw.title || 'Untitled.pdf',
+    createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : Date.now(),
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
+    pageCount: typeof raw.pageCount === 'number' ? raw.pageCount : raw.pageThumbnails?.length ?? 1,
+    sizeBytes: typeof raw.sizeBytes === 'number' ? raw.sizeBytes : pdfBytes.byteLength,
+    accentColor: raw.accentColor || '#C6FF3D',
+    isLocked: Boolean(raw.isLocked),
+    passwordHash: raw.passwordHash,
+    pageThumbnails: Array.isArray(raw.pageThumbnails) ? raw.pageThumbnails : [],
+    pdfBytes,
+  };
+}
+
+/**
+ * Synchronous read for initial React render (uses cached/localStorage copy),
+ * while IndexedDB remains the authoritative durable store.
+ */
 export function loadSettings(): AppSettings {
+  if (memorySettingsCache) return memorySettingsCache;
   try {
-    const raw = window.localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(SETTINGS_KEY);
+      if (raw) {
+        const parsed = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+        memorySettingsCache = parsed;
+        return parsed;
+      }
+    }
   } catch {
-    return DEFAULT_SETTINGS;
+    // Ignore restricted localStorage access
+  }
+  return DEFAULT_SETTINGS;
+}
+
+export async function loadSettingsFromDb(): Promise<AppSettings> {
+  if (!hasIndexedDb()) return loadSettings();
+  try {
+    const stored = await get<AppSettings>(SETTINGS_KEY, getSettingsStore());
+    if (stored) {
+      const merged = { ...DEFAULT_SETTINGS, ...stored };
+      memorySettingsCache = merged;
+      return merged;
+    }
+    const fallback = loadSettings();
+    await set(SETTINGS_KEY, fallback, getSettingsStore());
+    return fallback;
+  } catch {
+    return loadSettings();
   }
 }
 
 export function saveSettings(settings: AppSettings): void {
+  memorySettingsCache = settings;
+  if (hasIndexedDb()) {
+    set(SETTINGS_KEY, settings, getSettingsStore()).catch(() => {
+      // Ignore IDB errors in private mode
+    });
+  }
   try {
-    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    }
   } catch {
-    // Ignore storage errors in restricted environments
+    // Ignore localStorage quota/restriction errors
   }
 }
 
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = window.indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+async function readLegacyIndexedDbDocs(): Promise<DocRecord[]> {
+  if (!hasIndexedDb()) return [];
+  try {
+    const dbs = typeof window.indexedDB.databases === 'function'
+      ? await window.indexedDB.databases()
+      : null;
+    if (dbs && !dbs.some((info) => info.name === LEGACY_IDB_NAME)) {
+      return [];
+    }
+
+    return await new Promise<DocRecord[]>((resolve) => {
+      const req = window.indexedDB.open(LEGACY_IDB_NAME, 1);
+      let createdFresh = false;
+      req.onupgradeneeded = () => {
+        createdFresh = true;
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        if (createdFresh || !db.objectStoreNames.contains(LEGACY_IDB_STORE)) {
+          db.close();
+          if (createdFresh) {
+            try {
+              window.indexedDB.deleteDatabase(LEGACY_IDB_NAME);
+            } catch {
+              // Ignore
+            }
+          }
+          resolve([]);
+          return;
+        }
+        try {
+          const tx = db.transaction(LEGACY_IDB_STORE, 'readonly');
+          const store = tx.objectStore(LEGACY_IDB_STORE);
+          const getAllReq = store.getAll();
+          getAllReq.onsuccess = () => {
+            const rawList = (getAllReq.result as Array<Partial<DocRecord> & { id: string }>) ?? [];
+            db.close();
+            resolve(rawList.filter((d) => d && d.id).map(normalizeDocRecord));
+          };
+          getAllReq.onerror = () => {
+            db.close();
+            resolve([]);
+          };
+        } catch {
+          db.close();
+          resolve([]);
+        }
+      };
+      req.onerror = () => resolve([]);
+    });
+  } catch {
+    return [];
+  }
+}
+
+function readAndPurgeLegacyLocalStorageDocs(): DocRecord[] {
+  const migrated: DocRecord[] = [];
+  if (typeof window === 'undefined' || !window.localStorage) return migrated;
+
+  for (const key of LEGACY_DOC_LS_KEYS) {
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item === 'object' && item.id) {
+            migrated.push(normalizeDocRecord(item));
+          }
+        }
       }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+      // Remove bloated legacy localStorage document payload after extracting
+      window.localStorage.removeItem(key);
+    } catch {
+      // Ignore corrupt legacy entry
+    }
+  }
+  return migrated;
 }
 
 export async function loadDocumentsFromDb(): Promise<DocRecord[] | null> {
+  if (!hasIndexedDb()) {
+    if (memoryDocsFallback.size === 0) return null;
+    return Array.from(memoryDocsFallback.values()).map(normalizeDocRecord);
+  }
+
   try {
-    if (!('indexedDB' in window)) return null;
-    const db = await openDb();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.getAll();
-      req.onsuccess = () => {
-        const list = (req.result as DocRecord[]) ?? [];
-        resolve(list.map((d) => ({ ...d, pdfBytes: new Uint8Array(d.pdfBytes) })));
-      };
-      req.onerror = () => reject(req.error);
-    });
+    const store = getDocsStore();
+    const pairs = await entries<string, DocRecord>(store);
+    if (pairs.length > 0) {
+      return pairs.map(([, doc]) => normalizeDocRecord(doc));
+    }
+
+    // Seamless one-time migration from legacy IndexedDB / localStorage formats
+    const alreadyMigrated = await get<boolean>(MIGRATION_FLAG_KEY, getSettingsStore());
+    if (!alreadyMigrated) {
+      const [legacyIdbDocs, legacyLsDocs] = await Promise.all([
+        readLegacyIndexedDbDocs(),
+        Promise.resolve(readAndPurgeLegacyLocalStorageDocs()),
+      ]);
+
+      const mergedMap = new Map<string, DocRecord>();
+      for (const doc of [...legacyLsDocs, ...legacyIdbDocs]) {
+        mergedMap.set(doc.id, doc);
+      }
+
+      const migratedDocs = Array.from(mergedMap.values());
+      if (migratedDocs.length > 0) {
+        await setMany(
+          migratedDocs.map((doc) => [doc.id, doc]),
+          store
+        );
+      }
+      await set(MIGRATION_FLAG_KEY, true, getSettingsStore());
+      if (migratedDocs.length > 0) {
+        return migratedDocs;
+      }
+    }
+
+    return [];
   } catch {
     return null;
   }
 }
 
 export async function saveDocumentsToDb(docs: DocRecord[]): Promise<void> {
+  const normalized = docs.map(normalizeDocRecord);
+
+  if (!hasIndexedDb()) {
+    memoryDocsFallback.clear();
+    for (const doc of normalized) {
+      memoryDocsFallback.set(doc.id, doc);
+    }
+    return;
+  }
+
   try {
-    if (!('indexedDB' in window)) return;
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      store.clear();
-      for (const doc of docs) {
-        store.put({
-          ...doc,
-          pdfBytes: Array.from(doc.pdfBytes),
-        });
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    const store = getDocsStore();
+    const existingKeys = await keys<string>(store);
+    const nextIds = new Set(normalized.map((d) => d.id));
+
+    const removedKeys = existingKeys.filter((k) => !nextIds.has(k));
+    if (removedKeys.length > 0) {
+      await Promise.all(removedKeys.map((k) => del(k, store)));
+    }
+
+    if (normalized.length > 0) {
+      // Store native Uint8Array directly via IndexedDB structured clone (avoids 8x Array.from bloat)
+      await setMany(
+        normalized.map((doc) => [doc.id, doc]),
+        store
+      );
+    }
   } catch {
-    // Ignore IndexedDB quota/private-mode errors cleanly
+    // Fallback to in-memory cache if IndexedDB fails in restricted mode
+    memoryDocsFallback.clear();
+    for (const doc of normalized) {
+      memoryDocsFallback.set(doc.id, doc);
+    }
+  }
+}
+
+export async function saveScanHistoryDraft(
+  pages: ScannedPage[],
+  title: string
+): Promise<void> {
+  const draft: ScanHistoryDraft = {
+    updatedAt: Date.now(),
+    title,
+    pages,
+  };
+  if (!hasIndexedDb()) {
+    memoryHistoryFallback.set(SCAN_HISTORY_KEY, draft);
+    return;
+  }
+  try {
+    await set(SCAN_HISTORY_KEY, draft, getHistoryStore());
+  } catch {
+    memoryHistoryFallback.set(SCAN_HISTORY_KEY, draft);
+  }
+}
+
+export async function loadScanHistoryDraft(): Promise<ScanHistoryDraft | null> {
+  if (!hasIndexedDb()) {
+    return memoryHistoryFallback.get(SCAN_HISTORY_KEY) ?? null;
+  }
+  try {
+    return (await get<ScanHistoryDraft>(SCAN_HISTORY_KEY, getHistoryStore())) ?? null;
+  } catch {
+    return memoryHistoryFallback.get(SCAN_HISTORY_KEY) ?? null;
+  }
+}
+
+export async function clearScanHistoryDraft(): Promise<void> {
+  memoryHistoryFallback.delete(SCAN_HISTORY_KEY);
+  if (!hasIndexedDb()) return;
+  try {
+    await del(SCAN_HISTORY_KEY, getHistoryStore());
+  } catch {
+    // Ignore
   }
 }

@@ -7,19 +7,44 @@ import { HomeView } from './components/HomeView';
 import { OnboardingModal } from './components/OnboardingModal';
 import { PdfToolsView } from './components/PdfToolsView';
 import { PdfViewerModal } from './components/PdfViewerModal';
+import { PostSaveSheet } from './components/PostSaveSheet';
 import { ScanEditorModal } from './components/ScanEditorModal';
 import { SettingsProfileView } from './components/SettingsProfileView';
 import { TopHeader } from './components/TopHeader';
-import type { AppSettings, AppTab, DocRecord, ToolType } from './types/kagoj';
+import type { AppSettings, AppTab, DocRecord, FilterMode, ToolType } from './types/kagoj';
 import { renderPdfPagesToDataUrls } from './utils/pdfRenderer';
 import { createSeedDocuments } from './utils/sampleDocs';
 import {
   loadDocumentsFromDb,
   loadSettings,
+  loadSettingsFromDb,
   saveDocumentsToDb,
   saveSettings,
 } from './utils/storage';
 import { COPY, PALETTES } from './utils/themeTokens';
+
+const TIPS_STORAGE_KEY = 'kagoj_tips_dismissed_v1';
+
+interface TipsState {
+  homeMultiPage: boolean;
+  editorMultiPage: boolean;
+}
+
+function loadTipsState(): TipsState {
+  try {
+    const raw = window.localStorage.getItem(TIPS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<TipsState>;
+      return {
+        homeMultiPage: Boolean(parsed.homeMultiPage),
+        editorMultiPage: Boolean(parsed.editorMultiPage),
+      };
+    }
+  } catch {
+    // Ignore localStorage restrictions
+  }
+  return { homeMultiPage: false, editorMultiPage: false };
+}
 
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => {
@@ -42,10 +67,14 @@ export default function App() {
 
   const [scanModalImages, setScanModalImages] = useState<string[] | undefined>(undefined);
   const [scanModalTitle, setScanModalTitle] = useState<string | undefined>(undefined);
-  const [scanModalInitialFilter, setScanModalInitialFilter] = useState<'original' | 'magic'>('magic');
+  const [scanModalInitialFilter, setScanModalInitialFilter] = useState<FilterMode>('magic');
   const [scanAutoCamera, setScanAutoCamera] = useState(false);
+  const [editingDocId, setEditingDocId] = useState<string | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
+
+  const [postSaveDoc, setPostSaveDoc] = useState<DocRecord | null>(null);
   const [viewerDocId, setViewerDocId] = useState<string | null>(null);
+  const [tipsDismissed, setTipsDismissed] = useState<TipsState>(loadTipsState);
 
   const [toast, setToast] = useState<{
     message: string;
@@ -64,10 +93,28 @@ export default function App() {
     saveSettings(settings);
   }, [settings]);
 
-  // Load or seed persistent PDF library
+  // Persist first-time inline tooltip dismissals
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(TIPS_STORAGE_KEY, JSON.stringify(tipsDismissed));
+    } catch {
+      // Ignore storage failures
+    }
+  }, [tipsDismissed]);
+
+  // Load or seed persistent PDF library & IndexedDB settings
   useEffect(() => {
     let cancelled = false;
     async function hydrate() {
+      const dbSettings = await loadSettingsFromDb();
+      if (!cancelled) {
+        const params = new URLSearchParams(window.location.search);
+        setSettings(
+          params.get('autostart') === '1'
+            ? { ...dbSettings, hasSeenOnboarding: true }
+            : dbSettings
+        );
+      }
       const stored = await loadDocumentsFromDb();
       if (stored && stored.length > 0) {
         if (!cancelled) {
@@ -108,6 +155,15 @@ export default function App() {
 
   const updateSettings = (patch: Partial<AppSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
+  };
+
+  const openNewCameraScan = () => {
+    setEditingDocId(null);
+    setScanModalImages(undefined);
+    setScanModalTitle(undefined);
+    setScanModalInitialFilter('magic');
+    setScanAutoCamera(true);
+    setScanOpen(true);
   };
 
   const triggerDownload = (doc: DocRecord) => {
@@ -199,6 +255,7 @@ export default function App() {
     }
 
     if (imageUrls.length > 0) {
+      setEditingDocId(null);
       setScanModalImages(imageUrls);
       setScanModalTitle(undefined);
       setScanModalInitialFilter('magic');
@@ -207,21 +264,24 @@ export default function App() {
     }
   };
 
+  const loadDocPageImages = async (doc: DocRecord): Promise<string[]> => {
+    const hasAll =
+      doc.pageThumbnails.length >= doc.pageCount &&
+      doc.pageThumbnails.every((thumb) => Boolean(thumb));
+    if (hasAll) return doc.pageThumbnails;
+    const rendered = await renderPdfPagesToDataUrls(doc.pdfBytes, {
+      targetWidth: 1400,
+      maxPagesToRender: 35,
+    });
+    return rendered.pageThumbnails.filter(Boolean);
+  };
+
   const handleFilterPdfDoc = async (doc: DocRecord) => {
     try {
-      const hasAll =
-        doc.pageThumbnails.length >= doc.pageCount &&
-        doc.pageThumbnails.every((t) => Boolean(t));
-      const images = hasAll
-        ? doc.pageThumbnails
-        : (
-            await renderPdfPagesToDataUrls(doc.pdfBytes, {
-              targetWidth: 1400,
-              maxPagesToRender: 35,
-            })
-          ).pageThumbnails.filter(Boolean);
+      const images = await loadDocPageImages(doc);
       if (images.length === 0) return;
       setViewerDocId(null);
+      setEditingDocId(null);
       setScanModalImages(images);
       setScanModalTitle(`${doc.title.replace(/\.pdf$/i, '')}_filtered`);
       setScanModalInitialFilter('original');
@@ -236,9 +296,36 @@ export default function App() {
     }
   };
 
+  const handleAddPageToDoc = async (doc: DocRecord) => {
+    try {
+      const images = await loadDocPageImages(doc);
+      setViewerDocId(null);
+      setEditingDocId(doc.id);
+      setScanModalImages(images.length > 0 ? images : undefined);
+      setScanModalTitle(doc.title.replace(/\.pdf$/i, ''));
+      setScanModalInitialFilter('original');
+      setScanAutoCamera(true);
+      setScanOpen(true);
+    } catch {
+      showToast(
+        settings.lang === 'bn'
+          ? 'নতুন পেজ যোগ করতে PDF লোড করা যায়নি।'
+          : 'Could not open PDF to add a page.'
+      );
+    }
+  };
+
+  const handleRenameDoc = (id: string, newTitle: string) => {
+    setDocs((prev) =>
+      prev.map((d) => (d.id === id ? { ...d, title: newTitle, updatedAt: Date.now() } : d))
+    );
+    showToast(settings.lang === 'bn' ? 'নাম পরিবর্তন হয়েছে!' : 'Renamed PDF');
+  };
+
   const handleDeleteDoc = (doc: DocRecord) => {
     setDocs((prev) => prev.filter((d) => d.id !== doc.id));
     if (viewerDocId === doc.id) setViewerDocId(null);
+    if (postSaveDoc?.id === doc.id) setPostSaveDoc(null);
     showToast(t.deletedMsg, doc.title, doc);
   };
 
@@ -265,38 +352,33 @@ export default function App() {
           updateSettings({ lang: settings.lang === 'en' ? 'bn' : 'en' })
         }
         onToggleTheme={() => updateSettings({ darkMode: !settings.darkMode })}
-        onOpenScan={() => {
-          setScanModalImages(undefined);
-          setScanModalTitle(undefined);
-          setScanModalInitialFilter('magic');
-          setScanAutoCamera(true);
-          setScanOpen(true);
-        }}
+        onOpenScan={openNewCameraScan}
       />
 
-      <main className="mx-auto max-w-6xl px-4 md:px-6 pt-5 pb-28 md:pb-12">
+      <main className="mx-auto max-w-6xl px-4 md:px-6 pt-5 pb-40 md:pb-12">
         {activeTab === 'home' && (
           <HomeView
             tokens={tokens}
             liteMode={settings.liteMode}
             lang={settings.lang}
             docs={docs}
-            onOpenCameraScan={() => {
-              setScanModalImages(undefined);
-              setScanModalTitle(undefined);
-              setScanModalInitialFilter('magic');
-              setScanAutoCamera(true);
-              setScanOpen(true);
-            }}
+            showMultiPageTip={!tipsDismissed.homeMultiPage}
+            onDismissMultiPageTip={() =>
+              setTipsDismissed((prev) => ({ ...prev, homeMultiPage: true }))
+            }
+            onOpenCameraScan={openNewCameraScan}
             onImportFiles={handleImportFilesFromHome}
             onOpenTool={(tool, preselectId) => {
               setToolPreselectedDocId(preselectId);
               setActiveTool(tool);
               setActiveTab('tools');
             }}
-            onSeeAllTools={() => setActiveTab('tools')}
             onSeeAllFiles={() => setActiveTab('files')}
             onOpenDoc={(doc) => setViewerDocId(doc.id)}
+            onShareDoc={handleShareDoc}
+            onRenameDoc={handleRenameDoc}
+            onAddPageToDoc={handleAddPageToDoc}
+            onDeleteDoc={handleDeleteDoc}
           />
         )}
 
@@ -308,22 +390,11 @@ export default function App() {
             docs={docs}
             onOpenDoc={(doc) => setViewerDocId(doc.id)}
             onFilterDoc={handleFilterPdfDoc}
-            onRenameDoc={(id, newTitle) => {
-              setDocs((prev) =>
-                prev.map((d) => (d.id === id ? { ...d, title: newTitle, updatedAt: Date.now() } : d))
-              );
-              showToast(settings.lang === 'bn' ? 'নাম পরিবর্তন হয়েছে!' : 'Renamed PDF');
-            }}
+            onRenameDoc={handleRenameDoc}
             onDeleteDoc={handleDeleteDoc}
             onDownloadDoc={triggerDownload}
             onShareDoc={handleShareDoc}
-            onOpenScan={() => {
-              setScanModalImages(undefined);
-              setScanModalTitle(undefined);
-              setScanModalInitialFilter('magic');
-              setScanAutoCamera(true);
-              setScanOpen(true);
-            }}
+            onOpenScan={openNewCameraScan}
           />
         )}
 
@@ -361,14 +432,13 @@ export default function App() {
         liteMode={settings.liteMode}
         lang={settings.lang}
         activeTab={activeTab}
+        showMultiPageTip={!tipsDismissed.homeMultiPage}
+        onDismissMultiPageTip={() =>
+          setTipsDismissed((prev) => ({ ...prev, homeMultiPage: true }))
+        }
         onSelectTab={setActiveTab}
-        onOpenScan={() => {
-          setScanModalImages(undefined);
-          setScanModalTitle(undefined);
-          setScanModalInitialFilter('magic');
-          setScanAutoCamera(true);
-          setScanOpen(true);
-        }}
+        onOpenScan={openNewCameraScan}
+        onImportFiles={handleImportFilesFromHome}
       />
 
       {!settings.hasSeenOnboarding && (
@@ -390,24 +460,76 @@ export default function App() {
           initialTitle={scanModalTitle}
           initialFilter={scanModalInitialFilter}
           autoStartCamera={scanAutoCamera}
-          onClose={() => setScanOpen(false)}
-          onSavePdf={({ title, pdfBytes, thumbnails, accentColor }) => {
-            const newDoc: DocRecord = {
-              id: `scan-${Date.now()}`,
-              title,
-              createdAt: Date.now(),
-              updatedAt: Date.now(),
-              pageCount: thumbnails.length,
-              sizeBytes: pdfBytes.byteLength,
-              accentColor,
-              isLocked: false,
-              pageThumbnails: thumbnails,
-              pdfBytes,
-            };
-            setDocs((prev) => [newDoc, ...prev]);
+          showMultiPageTip={!tipsDismissed.editorMultiPage}
+          onDismissMultiPageTip={() =>
+            setTipsDismissed((prev) => ({ ...prev, editorMultiPage: true }))
+          }
+          onClose={() => {
             setScanOpen(false);
-            setViewerDocId(newDoc.id);
+            setEditingDocId(null);
+          }}
+          onSavePdf={({ title, pdfBytes, thumbnails, accentColor }) => {
+            const existing = editingDocId ? docs.find((d) => d.id === editingDocId) : undefined;
+            const savedDoc: DocRecord = existing
+              ? {
+                  ...existing,
+                  title,
+                  updatedAt: Date.now(),
+                  pageCount: thumbnails.length,
+                  sizeBytes: pdfBytes.byteLength,
+                  accentColor,
+                  pageThumbnails: thumbnails,
+                  pdfBytes,
+                }
+              : {
+                  id: `scan-${Date.now()}`,
+                  title,
+                  createdAt: Date.now(),
+                  updatedAt: Date.now(),
+                  pageCount: thumbnails.length,
+                  sizeBytes: pdfBytes.byteLength,
+                  accentColor,
+                  isLocked: false,
+                  pageThumbnails: thumbnails,
+                  pdfBytes,
+                };
+
+            if (existing) {
+              setDocs((prev) => [savedDoc, ...prev.filter((d) => d.id !== existing.id)]);
+            } else {
+              setDocs((prev) => [savedDoc, ...prev]);
+            }
+
+            setScanOpen(false);
+            setEditingDocId(null);
+            setPostSaveDoc(savedDoc);
             showToast(t.toastReady, title);
+          }}
+        />
+      )}
+
+      {postSaveDoc && (
+        <PostSaveSheet
+          tokens={tokens}
+          liteMode={settings.liteMode}
+          lang={settings.lang}
+          doc={postSaveDoc}
+          onClose={() => setPostSaveDoc(null)}
+          onShare={(doc) => handleShareDoc(doc)}
+          onCompress={(doc) => {
+            setPostSaveDoc(null);
+            setToolPreselectedDocId(doc.id);
+            setActiveTool('compress');
+            setActiveTab('tools');
+          }}
+          onViewPdf={(doc) => {
+            setPostSaveDoc(null);
+            setViewerDocId(doc.id);
+          }}
+          onUpdateDoc={(updated) => {
+            setDocs((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+            setPostSaveDoc(updated);
+            showToast(t.ocrSearchableDone, updated.title);
           }}
         />
       )}
@@ -422,20 +544,17 @@ export default function App() {
           onDownload={triggerDownload}
           onShare={handleShareDoc}
           onFilterDoc={handleFilterPdfDoc}
+          onUpdateDoc={(updated) => {
+            setDocs((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+            showToast(t.ocrSearchableDone, updated.title);
+          }}
           onJumpToTool={(tool, docId) => {
             setViewerDocId(null);
             setToolPreselectedDocId(docId);
             setActiveTool(tool);
             setActiveTab('tools');
           }}
-          onScanMore={() => {
-            setViewerDocId(null);
-            setScanModalImages(undefined);
-            setScanModalTitle(undefined);
-            setScanModalInitialFilter('magic');
-            setScanAutoCamera(true);
-            setScanOpen(true);
-          }}
+          onScanMore={openNewCameraScan}
         />
       )}
 
@@ -443,7 +562,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md rounded-[22px] px-4 py-3.5 bg-[#111111] text-white flex items-center justify-between gap-3"
+          className="fixed bottom-36 md:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md rounded-[22px] px-4 py-3.5 bg-[#111111] text-white flex items-center justify-between gap-3"
           style={{
             boxShadow: settings.liteMode ? 'none' : `4px 4px 0 ${tokens.lime}`,
             border: '2px solid #111111',
@@ -475,7 +594,7 @@ export default function App() {
               className="h-9 px-3.5 rounded-full text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
               style={{ backgroundColor: tokens.pink, color: '#111111' }}
             >
-              <RotateCcw size={13} /> {t.undo}
+              <RotateCcw size={13} /> <span>{t.undo}</span>
             </button>
           )}
         </div>

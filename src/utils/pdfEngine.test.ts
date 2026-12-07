@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PDFDocument } from 'pdf-lib';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {
   buildPdfFromImages,
   hashPassword,
   mergePdfBytes,
+  optimizePdfTargetSizeWithBinarySearch,
   parsePageRanges,
+  prependCoverPageToPdfCore,
   reorderAndDeletePdfBytes,
   splitPdfBytes,
+  toWinAnsiSafe,
   verifyPassword,
 } from './pdfEngine';
 import { formatBytes, formatPages } from './themeTokens';
@@ -57,3 +61,79 @@ test('formatBytes and formatPages format cleanly in EN and BN', () => {
   assert.equal(formatPages(1, 'en'), '1 page');
   assert.equal(formatPages(3, 'bn'), '3 পৃষ্ঠা');
 });
+
+test('toWinAnsiSafe normalizes smart punctuation and strips unsupported glyphs', () => {
+  assert.equal(toWinAnsiSafe('“Kagoj — Physics” বাংলা Note…'), '"Kagoj - Physics" Note...');
+});
+
+test('buildPdfFromImages embeds invisible searchable OCR text layer verified by pdfjs-dist', async () => {
+  const pdfBytes = await buildPdfFromImages([TINY_PNG_DATA_URL], {
+    title: 'Searchable Physics Note',
+    ocrPages: [
+      {
+        pageIndex: 0,
+        text: 'Thermodynamics Entropy',
+        words: [
+          { text: 'Thermodynamics', x: 0.1, y: 0.15, width: 0.32, height: 0.04 },
+          { text: 'Entropy', x: 0.45, y: 0.15, width: 0.2, height: 0.04 },
+        ],
+      },
+    ],
+  });
+
+  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(pdfBytes), verbosity: 0 });
+  const doc = await loadingTask.promise;
+  try {
+    assert.equal(doc.numPages, 1);
+    const page = await doc.getPage(1);
+    const content = await page.getTextContent();
+    const joined = content.items
+      .map((item) => ('str' in item ? item.str : ''))
+      .join(' ');
+    assert.ok(joined.includes('Thermodynamics'));
+    assert.ok(joined.includes('Entropy'));
+    page.cleanup();
+  } finally {
+    await doc.cleanup();
+    await loadingTask.destroy();
+  }
+});
+
+test('prependCoverPageToPdfCore prepends cover page while preserving existing PDF pages', async () => {
+  const existingPdf = await buildPdfFromImages([TINY_PNG_DATA_URL, TINY_PNG_DATA_URL], {
+    title: 'Original Notes',
+  });
+  const result = await prependCoverPageToPdfCore(TINY_PNG_DATA_URL, existingPdf, 'Assignment Cover');
+  assert.equal(result.pageCount, 3);
+  const loaded = await PDFDocument.load(result.pdfBytes);
+  assert.equal(loaded.getPageCount(), 3);
+
+  const standalone = await prependCoverPageToPdfCore(TINY_PNG_DATA_URL, undefined, 'Cover Only');
+  assert.equal(standalone.pageCount, 1);
+});
+
+test('optimizePdfTargetSizeWithBinarySearch picks sharpest DPI & quality fitting under targetBytes', async () => {
+  const progressLog: number[] = [];
+  const res = await optimizePdfTargetSizeWithBinarySearch({
+    targetBytes: 1_000_000,
+    dpiWidths: [1550, 1280, 1050, 880],
+    onProgress: (p) => progressLog.push(p.attempt),
+    encodeAttempt: async (maxWidth, jpegQuality) => {
+      // Synthetic monotonic byte curve:
+      // 1550 @ 0.48 = 1.33MB, 1280 @ 0.48 = 1.10MB (>1MB), 1050 @ 0.48 = 900KB (<=1MB)
+      // At 1050px, binary search raises quality to ~0.56 (~1.00MB)
+      const syntheticBytes = Math.round(maxWidth * 950 * (0.35 + jpegQuality * 1.15));
+      return {
+        pdfBytes: new Uint8Array(syntheticBytes),
+        thumbnails: ['thumb'],
+      };
+    },
+  });
+
+  assert.equal(res.targetMet, true);
+  assert.equal(res.finalWidth, 1050);
+  assert.ok(res.pdfBytes.byteLength <= 1_000_000);
+  assert.ok(res.finalQuality > 0.48 && res.finalQuality < 0.7);
+  assert.ok(progressLog.length >= 4);
+});
+

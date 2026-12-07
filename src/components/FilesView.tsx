@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  Camera,
+  Check,
   Download,
   Edit3,
   Eye,
@@ -7,6 +9,7 @@ import {
   Grid,
   List,
   Lock,
+  MoreVertical,
   Search,
   Share2,
   Sliders,
@@ -54,6 +57,21 @@ export const FilesView: React.FC<FilesViewProps> = ({
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const close = () => setOpenMenuId(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openMenuId]);
 
   const filtered = docs
     .filter((d) => d.title.toLowerCase().includes(query.trim().toLowerCase()))
@@ -71,6 +89,111 @@ export const FilesView: React.FC<FilesViewProps> = ({
     setRenamingId(null);
   };
 
+  const renderQuickMenu = (doc: DocRecord) => (
+    <div className="relative">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={openMenuId === doc.id}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpenMenuId((curr) => (curr === doc.id ? null : doc.id));
+        }}
+        className="kagoj-bx h-10 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-bold cursor-pointer whitespace-nowrap"
+        style={{
+          backgroundColor: tokens.cardAlt,
+          color: tokens.text,
+          borderColor: tokens.inkBorder,
+        }}
+      >
+        <MoreVertical size={15} />
+        <span>{t.actionMore}</span>
+      </button>
+
+      {openMenuId === doc.id && (
+        <div
+          role="menu"
+          onClick={(e) => e.stopPropagation()}
+          className="kagoj-bx absolute right-0 top-full mt-1.5 z-40 w-44 rounded-2xl p-1.5 space-y-1"
+          style={{
+            backgroundColor: tokens.card,
+            color: tokens.text,
+            borderColor: tokens.inkBorder,
+            boxShadow: liteMode ? 'none' : `4px 4px 0 ${tokens.shadowColor}`,
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpenMenuId(null);
+              onOpenDoc(doc);
+            }}
+            className="w-full min-h-[40px] px-3 rounded-xl text-xs font-bold flex items-center gap-2.5 cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 text-left"
+          >
+            <Eye size={14} />
+            <span>{t.actionViewPdf}</span>
+          </button>
+
+          {onFilterDoc && !doc.isLocked && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenMenuId(null);
+                onFilterDoc(doc);
+              }}
+              className="w-full min-h-[40px] px-3 rounded-xl text-xs font-bold flex items-center gap-2.5 cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 text-left"
+            >
+              <Sliders size={14} />
+              <span>{t.actionFilter}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpenMenuId(null);
+              setRenamingId(doc.id);
+              setRenameDraft(doc.title.replace(/\.pdf$/i, ''));
+            }}
+            className="w-full min-h-[40px] px-3 rounded-xl text-xs font-bold flex items-center gap-2.5 cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 text-left"
+          >
+            <Edit3 size={14} />
+            <span>{t.actionRename}</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpenMenuId(null);
+              onDownloadDoc(doc);
+            }}
+            className="w-full min-h-[40px] px-3 rounded-xl text-xs font-bold flex items-center gap-2.5 cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 text-left"
+          >
+            <Download size={14} />
+            <span>{t.actionDownload}</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpenMenuId(null);
+              onDeleteDoc(doc);
+            }}
+            className="w-full min-h-[40px] px-3 rounded-xl text-xs font-bold flex items-center gap-2.5 cursor-pointer text-rose-500 hover:bg-rose-500/10 text-left"
+          >
+            <Trash2 size={14} />
+            <span>{t.actionDelete}</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -87,15 +210,23 @@ export const FilesView: React.FC<FilesViewProps> = ({
           <button
             type="button"
             onClick={() => setViewMode((v) => (v === 'list' ? 'grid' : 'list'))}
-            aria-label={viewMode === 'list' ? 'Switch to grid view' : 'Switch to list view'}
-            className="kagoj-bx h-10 w-10 rounded-full flex items-center justify-center cursor-pointer"
+            className="kagoj-bx h-10 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
             style={{
               backgroundColor: tokens.card,
               color: tokens.text,
               borderColor: tokens.inkBorder,
             }}
           >
-            {viewMode === 'list' ? <Grid size={17} /> : <List size={17} />}
+            {viewMode === 'list' ? <Grid size={15} /> : <List size={15} />}
+            <span>
+              {viewMode === 'list'
+                ? lang === 'bn'
+                  ? 'গ্রিড'
+                  : 'Grid'
+                : lang === 'bn'
+                ? 'তালিকা'
+                : 'List'}
+            </span>
           </button>
 
           <select
@@ -139,31 +270,35 @@ export const FilesView: React.FC<FilesViewProps> = ({
 
       {filtered.length === 0 ? (
         <div
-          className="kagoj-bx rounded-[24px] p-8 text-center space-y-4"
+          className="kagoj-bx rounded-[24px] p-8 text-center space-y-3"
           style={{
             backgroundColor: tokens.card,
             borderColor: tokens.inkBorder,
             boxShadow: liteMode ? 'none' : `4px 4px 0 ${tokens.shadowColor}`,
           }}
         >
-          <p className="text-sm font-semibold" style={{ color: tokens.muted }}>
-            {t.emptyFiles}
+          <p className="text-base font-bold" style={{ color: tokens.text }}>
+            {t.emptyGuideTitle}
+          </p>
+          <p className="text-xs sm:text-sm font-medium" style={{ color: tokens.muted }}>
+            {docs.length === 0 ? t.emptyGuideSteps : t.emptyFiles}
           </p>
           <button
             type="button"
             onClick={onOpenScan}
-            className="kagoj-bx kagoj-bx-press h-11 px-5 rounded-full text-sm font-bold cursor-pointer"
+            className="kagoj-bx kagoj-bx-press h-11 px-5 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
             style={{
               backgroundColor: tokens.lime,
               color: '#111111',
               borderColor: tokens.inkBorder,
             }}
           >
-            {t.scanNow}
+            <Camera size={16} />
+            <span>{t.scanNow}</span>
           </button>
         </div>
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map((doc) => (
             <div
               key={doc.id}
@@ -178,7 +313,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                 type="button"
                 onClick={() => onOpenDoc(doc)}
                 className="w-full h-36 rounded-2xl overflow-hidden border-2 border-[#111111] relative bg-white cursor-pointer"
-                aria-label={`Open ${doc.title}`}
+                aria-label={`${t.actionOpen} ${doc.title}`}
               >
                 {doc.pageThumbnails[0] ? (
                   <img
@@ -192,8 +327,9 @@ export const FilesView: React.FC<FilesViewProps> = ({
                   </div>
                 )}
                 {doc.isLocked && (
-                  <span className="absolute top-2 right-2 w-7 h-7 rounded-full bg-[#FF5FA2] text-[#111111] border-2 border-[#111111] flex items-center justify-center">
-                    <Lock size={13} />
+                  <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-[#FF5FA2] text-[#111111] border-2 border-[#111111] inline-flex items-center gap-1 text-[10px] font-bold">
+                    <Lock size={11} />
+                    <span>{lang === 'bn' ? 'লক' : 'Locked'}</span>
                   </span>
                 )}
               </button>
@@ -205,43 +341,35 @@ export const FilesView: React.FC<FilesViewProps> = ({
                 </p>
               </div>
 
-              <div className="flex items-center justify-between gap-1 pt-1 border-t border-black/10 dark:border-white/10">
+              <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-black/10 dark:border-white/10">
                 <button
                   type="button"
                   onClick={() => onOpenDoc(doc)}
-                  aria-label={`View ${doc.title}`}
-                  className="h-9 px-2.5 rounded-full text-xs font-bold cursor-pointer"
-                  style={{ backgroundColor: tokens.lime, color: '#111111' }}
+                  className="kagoj-bx kagoj-bx-press h-10 px-3 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  style={{
+                    backgroundColor: tokens.lime,
+                    color: '#111111',
+                    borderColor: tokens.inkBorder,
+                  }}
                 >
-                  {lang === 'bn' ? 'খোলো' : 'Open'}
+                  <Eye size={14} />
+                  <span>{t.actionOpen}</span>
                 </button>
-                <div className="flex items-center gap-1">
-                  {onFilterDoc && !doc.isLocked && (
-                    <button
-                      type="button"
-                      onClick={() => onFilterDoc(doc)}
-                      aria-label={`Filter ${doc.title}`}
-                      className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer hover:opacity-75"
-                    >
-                      <Sliders size={15} />
-                    </button>
-                  )}
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => onShareDoc(doc)}
-                    aria-label={`Share ${doc.title}`}
-                    className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer hover:opacity-75"
+                    className="kagoj-bx h-10 px-3 rounded-full text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                    style={{
+                      backgroundColor: tokens.cardAlt,
+                      color: tokens.text,
+                      borderColor: tokens.inkBorder,
+                    }}
                   >
-                    <Share2 size={15} />
+                    <Share2 size={14} />
+                    <span>{t.actionShare}</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteDoc(doc)}
-                    aria-label={`Delete ${doc.title}`}
-                    className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer text-rose-500 hover:opacity-75"
-                  >
-                    <Trash2 size={15} />
-                  </button>
+                  {renderQuickMenu(doc)}
                 </div>
               </div>
             </div>
@@ -252,7 +380,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
           {filtered.map((doc) => (
             <div
               key={doc.id}
-              className="kagoj-bx rounded-[22px] p-3 sm:p-3.5 flex items-center gap-3.5"
+              className="kagoj-bx rounded-[22px] p-3 sm:p-3.5 flex items-center gap-3"
               style={{
                 backgroundColor: tokens.card,
                 borderColor: tokens.inkBorder,
@@ -262,8 +390,8 @@ export const FilesView: React.FC<FilesViewProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenDoc(doc)}
-                aria-label={`Open ${doc.title}`}
-                className="w-14 h-[70px] shrink-0 rounded-xl overflow-hidden border-2 border-[#111111] bg-white cursor-pointer relative"
+                aria-label={`${t.actionOpen} ${doc.title}`}
+                className="w-12 h-16 shrink-0 rounded-xl overflow-hidden border-2 border-[#111111] bg-white cursor-pointer relative"
                 style={{ backgroundColor: doc.accentColor }}
               >
                 {doc.pageThumbnails[0] ? (
@@ -273,7 +401,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <FileText size={22} className="m-auto text-[#111111]" />
+                  <FileText size={20} className="m-auto text-[#111111]" />
                 )}
               </button>
 
@@ -291,15 +419,16 @@ export const FilesView: React.FC<FilesViewProps> = ({
                       value={renameDraft}
                       onChange={(e) => setRenameDraft(e.target.value)}
                       autoFocus
-                      className="h-9 px-2.5 rounded-lg border-2 text-sm font-bold flex-1 min-w-0"
+                      className="h-9 px-2.5 rounded-lg border-2 text-sm font-bold flex-1 min-w-0 bg-transparent"
                       style={{ borderColor: tokens.inkBorder, color: tokens.text }}
                     />
                     <button
                       type="submit"
-                      className="h-9 px-3 rounded-full text-xs font-bold cursor-pointer"
+                      className="h-9 px-3 rounded-full text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
                       style={{ backgroundColor: tokens.lime, color: '#111111' }}
                     >
-                      Save
+                      <Check size={13} strokeWidth={2.8} />
+                      <span>{t.actionDownload}</span>
                     </button>
                   </form>
                 ) : (
@@ -317,11 +446,11 @@ export const FilesView: React.FC<FilesViewProps> = ({
                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
                           style={{ backgroundColor: tokens.pink, color: '#111111' }}
                         >
-                          <Lock size={10} /> Locked
+                          <Lock size={10} /> {lang === 'bn' ? 'লক' : 'Locked'}
                         </span>
                       )}
                     </div>
-                    <p className="text-xs mt-0.5 tabular-nums" style={{ color: tokens.muted }}>
+                    <p className="text-xs mt-0.5 tabular-nums truncate" style={{ color: tokens.muted }}>
                       {formatPages(doc.pageCount, lang)} · {formatBytes(doc.sizeBytes, lang)} ·{' '}
                       {formatRelativeTime(doc.updatedAt, lang)}
                     </p>
@@ -329,66 +458,21 @@ export const FilesView: React.FC<FilesViewProps> = ({
                 )}
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
-                {onFilterDoc && !doc.isLocked && (
-                  <button
-                    type="button"
-                    onClick={() => onFilterDoc(doc)}
-                    aria-label={`Filter ${doc.title}`}
-                    className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer hover:opacity-75"
-                    title="Filter & Crop Pages"
-                  >
-                    <Sliders size={17} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onOpenDoc(doc)}
-                  aria-label={`View ${doc.title}`}
-                  className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer hover:opacity-75"
-                  title="View PDF"
-                >
-                  <Eye size={17} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRenamingId(doc.id);
-                    setRenameDraft(doc.title.replace(/\.pdf$/i, ''));
-                  }}
-                  aria-label={`Rename ${doc.title}`}
-                  className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer hover:opacity-75"
-                  title="Rename"
-                >
-                  <Edit3 size={17} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDownloadDoc(doc)}
-                  aria-label={`Download ${doc.title}`}
-                  className="w-10 h-10 rounded-full hidden sm:flex items-center justify-center cursor-pointer hover:opacity-75"
-                  title="Download PDF"
-                >
-                  <Download size={17} />
-                </button>
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => onShareDoc(doc)}
-                  aria-label={`Share ${doc.title}`}
-                  className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer hover:opacity-75"
-                  title="Share"
+                  className="kagoj-bx kagoj-bx-press h-10 px-3 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  style={{
+                    backgroundColor: tokens.lime,
+                    color: '#111111',
+                    borderColor: tokens.inkBorder,
+                  }}
                 >
-                  <Share2 size={17} />
+                  <Share2 size={14} strokeWidth={2.4} />
+                  <span>{t.actionShare}</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onDeleteDoc(doc)}
-                  aria-label={`Delete ${doc.title}`}
-                  className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer text-rose-500 hover:opacity-75"
-                  title="Delete"
-                >
-                  <Trash2 size={17} />
-                </button>
+                {renderQuickMenu(doc)}
               </div>
             </div>
           ))}

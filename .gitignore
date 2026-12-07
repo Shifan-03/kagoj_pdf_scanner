@@ -1,8 +1,18 @@
+# Dependencies & build output
 node_modules/
 build/
 dist/
 coverage/
+
+# OS & editor artifacts
 .DS_Store
 *.log
+
+# Environment files
 .env*
 !.env.example
+
+# Temporary AI Studio / local debug artifacts
+.aistudio/
+.vscode/
+.idea/
