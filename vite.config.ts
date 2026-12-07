@@ -5,7 +5,7 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig({
-  base: '/',
+  base: '/kagoj_pdf_scanner/',
   plugins: [
     react(),
     tailwindcss(),
