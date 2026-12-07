@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 function resolveInitialDarkMode(): boolean {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      const theme = window.localStorage.getItem(THEME_KEY) || 'dark';
+      const theme = window.localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark';
       return theme !== 'light';
     }
   } catch {
@@ -120,6 +120,22 @@ function normalizeDocRecord(raw: Partial<DocRecord> & { id: string }): DocRecord
   };
 }
 
+function sanitizeSettings(raw: unknown, darkMode: boolean): AppSettings {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    darkMode,
+    palette: obj.palette === 'dhakaMint' ? 'dhakaMint' : 'kagojLime',
+    lang: obj.lang === 'bn' ? 'bn' : 'en',
+    liteMode: Boolean(obj.liteMode),
+    scale13: Boolean(obj.scale13),
+    defaultQuality:
+      obj.defaultQuality === 'low' || obj.defaultQuality === 'high'
+        ? obj.defaultQuality
+        : 'medium',
+    hasSeenOnboarding: Boolean(obj.hasSeenOnboarding),
+  };
+}
+
 /**
  * Synchronous read for initial React render (uses cached/localStorage copy),
  * while IndexedDB remains the authoritative durable store.
@@ -131,7 +147,7 @@ export function loadSettings(): AppSettings {
     if (typeof window !== 'undefined' && window.localStorage) {
       const raw = window.localStorage.getItem(SETTINGS_KEY);
       if (raw) {
-        const parsed = { ...DEFAULT_SETTINGS, ...JSON.parse(raw), darkMode };
+        const parsed = sanitizeSettings(JSON.parse(raw), darkMode);
         memorySettingsCache = parsed;
         return parsed;
       }
@@ -148,7 +164,7 @@ export async function loadSettingsFromDb(): Promise<AppSettings> {
   try {
     const stored = await get<AppSettings>(SETTINGS_KEY, getSettingsStore());
     if (stored) {
-      const merged = { ...DEFAULT_SETTINGS, ...stored, darkMode };
+      const merged = sanitizeSettings(stored, darkMode);
       memorySettingsCache = merged;
       return merged;
     }
@@ -257,16 +273,36 @@ function readAndPurgeLegacyLocalStorageDocs(): DocRecord[] {
   return migrated;
 }
 
+// Tracks persisted document metadata signatures so metadata renames/adds never rewrite unchanged multi-MB PDF blobs
+const persistedDocSignatures = new Map<string, string>();
+let docsWriteQueue: Promise<void> = Promise.resolve();
+
+function buildDocSignature(doc: DocRecord): string {
+  const firstThumbLen = doc.pageThumbnails[0]?.length ?? 0;
+  return `${doc.createdAt}|${doc.updatedAt}|${doc.sizeBytes}|${doc.pdfBytes.byteLength}|${doc.title}|${doc.isLocked ? 1 : 0}|${doc.pageCount}|${doc.pageThumbnails.length}|${firstThumbLen}|${doc.passwordHash ?? ''}`;
+}
+
 export async function loadDocumentsFromDb(): Promise<DocRecord[] | null> {
   if (!hasIndexedDb()) {
-    return Array.from(memoryDocsFallback.values()).map(normalizeDocRecord);
+    const fallbackDocs = Array.from(memoryDocsFallback.values()).map(normalizeDocRecord);
+    for (const doc of fallbackDocs) {
+      persistedDocSignatures.set(doc.id, buildDocSignature(doc));
+    }
+    return fallbackDocs;
   }
 
   try {
     const store = getDocsStore();
     const pairs = await entries<string, DocRecord>(store);
     if (pairs.length > 0) {
-      return pairs.map(([, doc]) => normalizeDocRecord(doc));
+      // Ensure any bloated legacy localStorage document payloads are cleaned up
+      readAndPurgeLegacyLocalStorageDocs();
+      const loaded = pairs.map(([, doc]) => normalizeDocRecord(doc));
+      persistedDocSignatures.clear();
+      for (const doc of loaded) {
+        persistedDocSignatures.set(doc.id, buildDocSignature(doc));
+      }
+      return loaded;
     }
 
     // Seamless one-time migration from legacy IndexedDB / localStorage formats
@@ -288,6 +324,9 @@ export async function loadDocumentsFromDb(): Promise<DocRecord[] | null> {
           migratedDocs.map((doc) => [doc.id, doc]),
           store
         );
+        for (const doc of migratedDocs) {
+          persistedDocSignatures.set(doc.id, buildDocSignature(doc));
+        }
       }
       await set(MIGRATION_FLAG_KEY, true, getSettingsStore());
       if (migratedDocs.length > 0) {
@@ -301,13 +340,13 @@ export async function loadDocumentsFromDb(): Promise<DocRecord[] | null> {
   }
 }
 
-export async function saveDocumentsToDb(docs: DocRecord[]): Promise<void> {
-  const normalized = docs.map(normalizeDocRecord);
-
+async function performSaveDocumentsToDb(normalized: DocRecord[]): Promise<void> {
   if (!hasIndexedDb()) {
     memoryDocsFallback.clear();
+    persistedDocSignatures.clear();
     for (const doc of normalized) {
       memoryDocsFallback.set(doc.id, doc);
+      persistedDocSignatures.set(doc.id, buildDocSignature(doc));
     }
     return;
   }
@@ -315,19 +354,34 @@ export async function saveDocumentsToDb(docs: DocRecord[]): Promise<void> {
   try {
     const store = getDocsStore();
     const existingKeys = await keys<string>(store);
+    const existingKeySet = new Set(existingKeys);
     const nextIds = new Set(normalized.map((d) => d.id));
 
     const removedKeys = existingKeys.filter((k) => !nextIds.has(k));
     if (removedKeys.length > 0) {
       await Promise.all(removedKeys.map((k) => del(k, store)));
+      for (const k of removedKeys) {
+        persistedDocSignatures.delete(k);
+      }
     }
 
-    if (normalized.length > 0) {
-      // Store native Uint8Array directly via IndexedDB structured clone (avoids 8x Array.from bloat)
+    const docsToWrite: DocRecord[] = [];
+    for (const doc of normalized) {
+      const sig = buildDocSignature(doc);
+      if (!existingKeySet.has(doc.id) || persistedDocSignatures.get(doc.id) !== sig) {
+        docsToWrite.push(doc);
+      }
+    }
+
+    if (docsToWrite.length > 0) {
+      // Store native Uint8Array directly via IndexedDB structured clone (avoids rewriting unchanged blobs)
       await setMany(
-        normalized.map((doc) => [doc.id, doc]),
+        docsToWrite.map((doc) => [doc.id, doc]),
         store
       );
+      for (const doc of docsToWrite) {
+        persistedDocSignatures.set(doc.id, buildDocSignature(doc));
+      }
     }
   } catch {
     // Fallback to in-memory cache if IndexedDB fails in restricted mode
@@ -336,6 +390,13 @@ export async function saveDocumentsToDb(docs: DocRecord[]): Promise<void> {
       memoryDocsFallback.set(doc.id, doc);
     }
   }
+}
+
+export function saveDocumentsToDb(docs: DocRecord[]): Promise<void> {
+  const normalized = docs.map(normalizeDocRecord);
+  const nextOp = docsWriteQueue.then(() => performSaveDocumentsToDb(normalized));
+  docsWriteQueue = nextOp.catch(() => undefined);
+  return nextOp;
 }
 
 export async function saveScanHistoryDraft(

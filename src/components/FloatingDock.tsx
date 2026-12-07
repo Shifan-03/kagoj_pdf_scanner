@@ -3,6 +3,7 @@ import { Folder, Home, LayoutGrid, ScanLine, User, X } from 'lucide-react';
 import type { AppTab, Lang } from '../types/kagoj';
 import { triggerHaptic } from '../utils/haptics';
 import { COPY, type ThemeTokens } from '../utils/themeTokens';
+import { GlassSpotlightCard } from './GlassSpotlightCard';
 
 interface FloatingDockProps {
   tokens: ThemeTokens;
@@ -70,8 +71,9 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
     >
       {/* First-time inline tooltip above sculpted glass dock */}
       {showMultiPageTip && activeTab === 'home' && (
-        <div
+        <GlassSpotlightCard
           role="status"
+          liteMode={liteMode}
           className={`pointer-events-auto kagoj-bx kagoj-sheet-enter rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium max-w-[360px] ${
             liteMode ? '' : 'backdrop-blur-2xl backdrop-saturate-150'
           }`}
@@ -104,12 +106,14 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
               <span>{t.actionClose}</span>
             </button>
           )}
-        </div>
+        </GlassSpotlightCard>
       )}
 
       {/* Sculpted Frosted-Glass Pill Dock with Tactile Center Scan Trigger */}
-      <nav
+      <GlassSpotlightCard
+        as="nav"
         aria-label="Mobile navigation dock"
+        liteMode={liteMode}
         className={`pointer-events-auto w-full rounded-3xl p-1.5 grid grid-cols-5 items-center gap-1 border transition-colors duration-200 ${
           liteMode ? '' : 'backdrop-blur-2xl backdrop-saturate-150'
         }`}
@@ -146,7 +150,7 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
         </button>
 
         {rightTabs.map(renderTabButton)}
-      </nav>
+      </GlassSpotlightCard>
     </div>
   );
 };

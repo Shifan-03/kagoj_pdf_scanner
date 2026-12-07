@@ -281,7 +281,7 @@ export function renderCoverPageDataUrl(data: CoverPageData, width = 1654): strin
   const canvas = document.createElement('canvas');
   try {
     renderCoverPageToCanvas(canvas, data, width);
-    return canvas.toDataURL('image/jpeg', 0.94);
+    return canvas.toDataURL('image/jpeg', 0.80);
   } finally {
     canvas.width = 0;
     canvas.height = 0;

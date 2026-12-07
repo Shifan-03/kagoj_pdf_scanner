@@ -118,35 +118,40 @@ async function renderFilteredBitmap(
   const outH = Math.max(1, Math.round(rawOutH * scale));
 
   const canvas = new OffscreenCanvas(outW, outH);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('OffscreenCanvas 2D context unavailable');
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('OffscreenCanvas 2D context unavailable');
 
-  ctx.save();
-  ctx.translate(outW / 2, outH / 2);
-  ctx.rotate((rot * Math.PI) / 180);
-  const drawW = rotated ? outH : outW;
-  const drawH = rotated ? outW : outH;
-  ctx.drawImage(bitmap, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
-  ctx.restore();
+    ctx.save();
+    ctx.translate(outW / 2, outH / 2);
+    ctx.rotate((rot * Math.PI) / 180);
+    const drawW = rotated ? outH : outW;
+    const drawH = rotated ? outW : outH;
+    ctx.drawImage(bitmap, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
 
-  if (
-    options.mode !== 'original' ||
-    options.brightness !== 0 ||
-    options.contrast !== 0 ||
-    (options.sharpness ?? 0) > 0
-  ) {
-    const imgData = ctx.getImageData(0, 0, outW, outH);
-    const filtered = applyFilterToPixelData(imgData.data, outW, outH, options);
-    imgData.data.set(filtered);
-    ctx.putImageData(imgData, 0, 0);
+    if (
+      options.mode !== 'original' ||
+      options.brightness !== 0 ||
+      options.contrast !== 0 ||
+      (options.sharpness ?? 0) > 0
+    ) {
+      const imgData = ctx.getImageData(0, 0, outW, outH);
+      const filtered = applyFilterToPixelData(imgData.data, outW, outH, options);
+      imgData.data.set(filtered);
+      ctx.putImageData(imgData, 0, 0);
+    }
+
+    const outBlob = await canvas.convertToBlob({
+      type: 'image/jpeg',
+      quality: options.quality ?? 0.80,
+    });
+    const jpegBuffer = await outBlob.arrayBuffer();
+    return { jpegBuffer, width: outW, height: outH };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
-
-  const outBlob = await canvas.convertToBlob({
-    type: 'image/jpeg',
-    quality: options.quality ?? 0.86,
-  });
-  const jpegBuffer = await outBlob.arrayBuffer();
-  return { jpegBuffer, width: outW, height: outH };
 }
 
 self.onmessage = async (event: MessageEvent<ImageWorkerRequest>) => {
@@ -200,11 +205,16 @@ self.onmessage = async (event: MessageEvent<ImageWorkerRequest>) => {
           const sw = Math.max(24, Math.round(bitmap.width * sampleScale));
           const sh = Math.max(24, Math.round(bitmap.height * sampleScale));
           const probe = new OffscreenCanvas(sw, sh);
-          const pctx = probe.getContext('2d');
-          if (pctx) {
-            pctx.drawImage(bitmap, 0, 0, sw, sh);
-            const probeData = pctx.getImageData(0, 0, sw, sh);
-            bounds = detectDocumentBounds(probeData.data, sw, sh);
+          try {
+            const pctx = probe.getContext('2d');
+            if (pctx) {
+              pctx.drawImage(bitmap, 0, 0, sw, sh);
+              const probeData = pctx.getImageData(0, 0, sw, sh);
+              bounds = detectDocumentBounds(probeData.data, sw, sh);
+            }
+          } finally {
+            probe.width = 0;
+            probe.height = 0;
           }
         }
 

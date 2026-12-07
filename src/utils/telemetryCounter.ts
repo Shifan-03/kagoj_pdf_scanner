@@ -1,16 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, type Auth } from 'firebase/auth';
-import {
-  doc,
-  getDocFromServer,
-  getFirestore,
-  increment,
-  onSnapshot,
-  runTransaction,
-  serverTimestamp,
-  type Firestore,
-} from 'firebase/firestore';
+import type { FirebaseApp } from 'firebase/app';
+import type { Auth } from 'firebase/auth';
+import type { Firestore } from 'firebase/firestore';
 import rawAppletConfig from '../../firebase-applet-config.json';
 import {
   getMetaValue,
@@ -82,32 +73,47 @@ function resolveFirebaseConfig(): ResolvedFirebaseConfig | null {
   };
 }
 
+interface TelemetryServices {
+  db: Firestore;
+  auth: Auth | null;
+  firestore: typeof import('firebase/firestore');
+}
+
 let firebaseApp: FirebaseApp | null = null;
 let firestoreDb: Firestore | null = null;
 let firebaseAuth: Auth | null = null;
+let telemetryServicesPromise: Promise<TelemetryServices | null> | null = null;
 let connectionTested = false;
 
-function getTelemetryServices(): { db: Firestore; auth: Auth | null } | null {
-  if (firestoreDb) {
-    return { db: firestoreDb, auth: firebaseAuth };
-  }
+async function getTelemetryServices(): Promise<TelemetryServices | null> {
+  if (telemetryServicesPromise) return telemetryServicesPromise;
   const config = resolveFirebaseConfig();
   if (!config) return null;
 
-  try {
-    firebaseApp = getApps().length > 0 ? getApp() : initializeApp(config);
-    firestoreDb = config.firestoreDatabaseId
-      ? getFirestore(firebaseApp, config.firestoreDatabaseId)
-      : getFirestore(firebaseApp);
+  telemetryServicesPromise = (async () => {
     try {
-      firebaseAuth = getAuth(firebaseApp);
+      const [appMod, firestoreMod, authMod] = await Promise.all([
+        import('firebase/app'),
+        import('firebase/firestore'),
+        import('firebase/auth'),
+      ]);
+      firebaseApp = appMod.getApps().length > 0 ? appMod.getApp() : appMod.initializeApp(config);
+      firestoreDb = config.firestoreDatabaseId
+        ? firestoreMod.getFirestore(firebaseApp, config.firestoreDatabaseId)
+        : firestoreMod.getFirestore(firebaseApp);
+      try {
+        firebaseAuth = authMod.getAuth(firebaseApp);
+      } catch {
+        firebaseAuth = null;
+      }
+      return { db: firestoreDb, auth: firebaseAuth, firestore: firestoreMod };
     } catch {
-      firebaseAuth = null;
+      telemetryServicesPromise = null;
+      return null;
     }
-    return { db: firestoreDb, auth: firebaseAuth };
-  } catch {
-    return null;
-  }
+  })();
+
+  return telemetryServicesPromise;
 }
 
 function handleFirestoreError(
@@ -115,8 +121,7 @@ function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
-  const services = getTelemetryServices();
-  const currentUser = services?.auth?.currentUser;
+  const currentUser = firebaseAuth?.currentUser;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -148,13 +153,13 @@ function isPermissionDeniedError(error: unknown): boolean {
   );
 }
 
-async function testConnection(): Promise<void> {
+async function testConnection(services: TelemetryServices): Promise<void> {
   if (connectionTested) return;
-  const services = getTelemetryServices();
-  if (!services) return;
   connectionTested = true;
   try {
-    await getDocFromServer(doc(services.db, 'test', 'connection'));
+    await services.firestore.getDocFromServer(
+      services.firestore.doc(services.db, 'test', 'connection')
+    );
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');
@@ -264,7 +269,7 @@ export async function syncTelemetryPing(): Promise<TelemetryCachedCounts | null>
       return cached;
     }
 
-    const services = getTelemetryServices();
+    const services = await getTelemetryServices();
     if (!services) {
       return cached;
     }
@@ -277,6 +282,7 @@ export async function syncTelemetryPing(): Promise<TelemetryCachedCounts | null>
       return cached;
     }
 
+    const { doc, increment, runTransaction, serverTimestamp } = services.firestore;
     const globalPath = 'telemetry/global';
     const globalRef = doc(services.db, 'telemetry', 'global');
     const deviceRef = doc(services.db, 'telemetry_devices', identity.deviceHash);
@@ -422,71 +428,77 @@ export function useLiveCommunityCounter(): CommunityCounterSnapshot {
 
   // Subscribe to real-time Firestore counter updates ONLY when online; pause cleanly when offline
   useEffect(() => {
-    if (!isOnline) {
-      return;
-    }
-
-    const services = getTelemetryServices();
-    if (!services) {
+    if (!isOnline || !backendConfigured) {
       return;
     }
 
     let cancelled = false;
+    let unsubscribeSnapshot: (() => void) | null = null;
     setIsSyncing(true);
-    void testConnection();
 
-    // 1. Register any pending unique device or session ping & fetch latest counts
-    void syncTelemetryPing().then((synced) => {
-      if (cancelled || !mountedRef.current) return;
-      if (synced) {
-        setCounts({
-          totalUniqueUsers: synced.totalUniqueUsers,
-          totalVisits: synced.totalVisits,
-        });
-        setHasSyncedOnce(true);
+    (async () => {
+      const services = await getTelemetryServices();
+      if (!services || cancelled || !mountedRef.current) {
+        if (!cancelled && mountedRef.current) setIsSyncing(false);
+        return;
       }
-      setIsSyncing(false);
-    });
 
-    // 2. Real-time snapshot listener for live community increments
-    const globalPath = 'telemetry/global';
-    const globalRef = doc(services.db, 'telemetry', 'global');
-    const unsubscribe = onSnapshot(
-      globalRef,
-      (snap) => {
+      void testConnection(services);
+
+      // 1. Register any pending unique device or session ping & fetch latest counts
+      void syncTelemetryPing().then((synced) => {
         if (cancelled || !mountedRef.current) return;
-        if (snap.exists()) {
-          const data = snap.data();
-          const nextUsers = Math.max(0, Number(data.total_unique_users ?? 0));
-          const nextVisits = Math.max(0, Number(data.total_visits ?? 0));
-          setCounts({ totalUniqueUsers: nextUsers, totalVisits: nextVisits });
-          setHasSyncedOnce(true);
-          setIsSyncing(false);
-          void setMetaValue<TelemetryCachedCounts>(TELEMETRY_CACHE_KEY, {
-            totalUniqueUsers: nextUsers,
-            totalVisits: nextVisits,
-            updatedAt: Date.now(),
+        if (synced) {
+          setCounts({
+            totalUniqueUsers: synced.totalUniqueUsers,
+            totalVisits: synced.totalVisits,
           });
+          setHasSyncedOnce(true);
         }
-      },
-      (error) => {
-        if (cancelled || !mountedRef.current) return;
         setIsSyncing(false);
-        if (isPermissionDeniedError(error)) {
-          try {
-            handleFirestoreError(error, OperationType.GET, globalPath);
-          } catch {
-            // Keep UI functional even if permissions fail
+      });
+
+      // 2. Real-time snapshot listener for live community increments
+      const { doc, onSnapshot } = services.firestore;
+      const globalPath = 'telemetry/global';
+      const globalRef = doc(services.db, 'telemetry', 'global');
+      unsubscribeSnapshot = onSnapshot(
+        globalRef,
+        (snap) => {
+          if (cancelled || !mountedRef.current) return;
+          if (snap.exists()) {
+            const data = snap.data();
+            const nextUsers = Math.max(0, Number(data.total_unique_users ?? 0));
+            const nextVisits = Math.max(0, Number(data.total_visits ?? 0));
+            setCounts({ totalUniqueUsers: nextUsers, totalVisits: nextVisits });
+            setHasSyncedOnce(true);
+            setIsSyncing(false);
+            void setMetaValue<TelemetryCachedCounts>(TELEMETRY_CACHE_KEY, {
+              totalUniqueUsers: nextUsers,
+              totalVisits: nextVisits,
+              updatedAt: Date.now(),
+            });
+          }
+        },
+        (error) => {
+          if (cancelled || !mountedRef.current) return;
+          setIsSyncing(false);
+          if (isPermissionDeniedError(error)) {
+            try {
+              handleFirestoreError(error, OperationType.GET, globalPath);
+            } catch {
+              // Keep UI functional even if permissions fail
+            }
           }
         }
-      }
-    );
+      );
+    })();
 
     return () => {
       cancelled = true;
-      unsubscribe();
+      unsubscribeSnapshot?.();
     };
-  }, [isOnline]);
+  }, [isOnline, backendConfigured]);
 
   return {
     totalUniqueUsers: counts.totalUniqueUsers,

@@ -3,6 +3,7 @@ import { Eye, Moon, Scan, ShieldCheck, Sun, Users, WifiOff } from 'lucide-react'
 import type { AppTab, Lang } from '../types/kagoj';
 import type { CommunityCounterSnapshot } from '../utils/telemetryCounter';
 import { COPY, type ThemeTokens } from '../utils/themeTokens';
+import { GlassSpotlightCard } from './GlassSpotlightCard';
 
 interface TopHeaderProps {
   tokens: ThemeTokens;
@@ -166,12 +167,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
         {/* Zone 3: Quick Actions (Lang + Theme + Desktop Scan CTA) */}
         <div className="flex items-center gap-2 shrink-0">
-          <button
+          <GlassSpotlightCard
+            as="button"
             type="button"
+            liteMode={liteMode}
             onClick={onToggleLang}
             aria-label="Switch language"
-            className={`kagoj-bx apple-tactile px-3 py-1.5 rounded-lg text-xs font-medium leading-[1.6] cursor-pointer whitespace-nowrap shrink-0 ${
-              liteMode ? '' : 'backdrop-blur-xl'
+            className={`kagoj-bx kagoj-ceramic-hover apple-tactile px-3 py-1.5 rounded-lg text-xs font-medium leading-[1.6] cursor-pointer whitespace-nowrap shrink-0 ${
+              liteMode ? '' : 'backdrop-blur-2xl'
             }`}
             style={{
               backgroundColor: tokens.card,
@@ -182,14 +185,16 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             }}
           >
             {t.langButton}
-          </button>
+          </GlassSpotlightCard>
 
-          <button
+          <GlassSpotlightCard
+            as="button"
             type="button"
+            liteMode={liteMode}
             onClick={onToggleTheme}
             aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            className={`kagoj-bx apple-tactile px-3 py-1.5 rounded-lg inline-flex items-center justify-center gap-1.5 text-xs font-medium leading-[1.6] cursor-pointer shrink-0 whitespace-nowrap ${
-              liteMode ? '' : 'backdrop-blur-xl'
+            className={`kagoj-bx kagoj-ceramic-hover apple-tactile px-3 py-1.5 rounded-lg inline-flex items-center justify-center gap-1.5 text-xs font-medium leading-[1.6] cursor-pointer shrink-0 whitespace-nowrap ${
+              liteMode ? '' : 'backdrop-blur-2xl'
             }`}
             style={{
               backgroundColor: tokens.card,
@@ -207,7 +212,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <span className="hidden sm:inline leading-[1.6]">
               {darkMode ? t.themeLightShort : t.themeDarkShort}
             </span>
-          </button>
+          </GlassSpotlightCard>
 
           <button
             type="button"
@@ -228,10 +233,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       {/* Corner glassmorphic live community counter pill */}
       <div className="mx-auto max-w-6xl px-4 md:px-6 pb-2.5 flex justify-end">
         {isLive ? (
-          <div
+          <GlassSpotlightCard
             role="status"
             aria-live="polite"
             title={t.counterLiveTooltip}
+            liteMode={liteMode}
             className={`inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full text-[11px] font-medium leading-[1.6] border ${
               liteMode ? '' : 'backdrop-blur-2xl'
             }`}
@@ -293,12 +299,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               style={{ color: tokens.accent }}
               aria-hidden="true"
             />
-          </div>
+          </GlassSpotlightCard>
         ) : (
-          <div
+          <GlassSpotlightCard
             role="status"
             title={t.counterOfflineTooltip}
             aria-label={t.counterOfflineTooltip}
+            liteMode={liteMode}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11px] font-medium leading-[1.6] border ${
               liteMode ? '' : 'backdrop-blur-2xl'
             }`}
@@ -307,6 +314,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               color: tokens.muted,
               borderColor: tokens.inkBorder,
               borderTopColor: tokens.specularBorderTop,
+              boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
             }}
           >
             <WifiOff size={11} strokeWidth={1.75} />
@@ -315,7 +323,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             <span className="text-[10px] leading-[1.6]">
               {lang === 'bn' ? 'অনলাইনে সিঙ্ক হবে' : 'Syncs when online'}
             </span>
-          </div>
+          </GlassSpotlightCard>
         )}
       </div>
     </header>

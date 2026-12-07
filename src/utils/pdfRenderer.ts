@@ -1,12 +1,14 @@
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-
 let workerConfigured = false;
-function ensurePdfWorker(): void {
+async function getPdfJs() {
+  const [pdfjsLib, workerMod] = await Promise.all([
+    import('pdfjs-dist'),
+    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+  ]);
   if (!workerConfigured) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+    pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
     workerConfigured = true;
   }
+  return pdfjsLib;
 }
 
 export interface RenderPdfOptions {
@@ -23,9 +25,9 @@ export async function renderPdfPagesToDataUrls(
   pdfBytes: Uint8Array,
   options: RenderPdfOptions = {}
 ): Promise<{ pageCount: number; pageThumbnails: string[] }> {
-  ensurePdfWorker();
+  const pdfjsLib = await getPdfJs();
   const targetWidth = options.targetWidth ?? 1100;
-  const jpegQuality = options.jpegQuality ?? 0.85;
+  const jpegQuality = options.jpegQuality ?? 0.78;
   const maxPages = options.maxPagesToRender ?? 40;
 
   const loadingTask = pdfjsLib.getDocument({
@@ -40,36 +42,37 @@ export async function renderPdfPagesToDataUrls(
     const thumbnails: string[] = [];
 
     const canvas = document.createElement('canvas');
+    try {
+      for (let pageNum = 1; pageNum <= limit; pageNum++) {
+        const page = await pdfDoc.getPage(pageNum);
+        try {
+          const baseViewport = page.getViewport({ scale: 1 });
+          const scale = Math.max(0.6, Math.min(2.4, targetWidth / Math.max(1, baseViewport.width)));
+          const viewport = page.getViewport({ scale });
 
-    for (let pageNum = 1; pageNum <= limit; pageNum++) {
-      const page = await pdfDoc.getPage(pageNum);
-      try {
-        const baseViewport = page.getViewport({ scale: 1 });
-        const scale = Math.max(0.6, Math.min(2.4, targetWidth / Math.max(1, baseViewport.width)));
-        const viewport = page.getViewport({ scale });
+          canvas.width = Math.max(1, Math.round(viewport.width));
+          canvas.height = Math.max(1, Math.round(viewport.height));
 
-        canvas.width = Math.max(1, Math.round(viewport.width));
-        canvas.height = Math.max(1, Math.round(viewport.height));
+          await page.render({
+            canvas,
+            viewport,
+            background: '#ffffff',
+          }).promise;
 
-        await page.render({
-          canvas,
-          viewport,
-          background: '#ffffff',
-        }).promise;
-
-        thumbnails.push(canvas.toDataURL('image/jpeg', jpegQuality));
-      } finally {
-        page.cleanup();
+          thumbnails.push(canvas.toDataURL('image/jpeg', jpegQuality));
+        } finally {
+          page.cleanup();
+        }
       }
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
     }
 
     // Pad remaining slots with empty string if PDF exceeds initial eager render cap
     for (let i = limit; i < pageCount; i++) {
       thumbnails.push('');
     }
-
-    canvas.width = 0;
-    canvas.height = 0;
 
     return { pageCount, pageThumbnails: thumbnails };
   } finally {
@@ -85,9 +88,9 @@ export async function renderSinglePdfPageDataUrl(
   pdfBytes: Uint8Array,
   pageNumber: number,
   targetWidth = 1400,
-  jpegQuality = 0.9
+  jpegQuality = 0.82
 ): Promise<string> {
-  ensurePdfWorker();
+  const pdfjsLib = await getPdfJs();
   const loadingTask = pdfjsLib.getDocument({
     data: new Uint8Array(pdfBytes),
     verbosity: 0,

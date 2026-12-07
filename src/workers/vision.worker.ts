@@ -539,10 +539,16 @@ async function renderWithVision(
       const decW = Math.max(16, Math.round(srcW * srcScale));
       const decH = Math.max(16, Math.round(srcH * srcScale));
       const srcCanvas = new OffscreenCanvas(decW, decH);
-      const sctx = srcCanvas.getContext('2d');
-      if (!sctx) throw new Error('2D context unavailable');
-      sctx.drawImage(bitmap, 0, 0, decW, decH);
-      const srcImgData = sctx.getImageData(0, 0, decW, decH);
+      let srcImgData: ImageData;
+      try {
+        const sctx = srcCanvas.getContext('2d');
+        if (!sctx) throw new Error('2D context unavailable');
+        sctx.drawImage(bitmap, 0, 0, decW, decH);
+        srcImgData = sctx.getImageData(0, 0, decW, decH);
+      } finally {
+        srcCanvas.width = 0;
+        srcCanvas.height = 0;
+      }
 
       const srcMat = cv.matFromImageData(srcImgData);
       const workingMat = new cv.Mat();
@@ -647,53 +653,60 @@ async function renderWithVision(
   }
 
   const outCanvas = new OffscreenCanvas(outW, outH);
-  const octx = outCanvas.getContext('2d');
-  if (!octx) throw new Error('OffscreenCanvas 2D context unavailable');
+  try {
+    const octx = outCanvas.getContext('2d');
+    if (!octx) throw new Error('OffscreenCanvas 2D context unavailable');
 
-  if (finalImageData) {
-    if (finalImageData.width !== outW || finalImageData.height !== outH) {
-      outCanvas.width = finalImageData.width;
-      outCanvas.height = finalImageData.height;
+    if (finalImageData) {
+      if (finalImageData.width !== outW || finalImageData.height !== outH) {
+        outCanvas.width = finalImageData.width;
+        outCanvas.height = finalImageData.height;
+      }
+      octx.putImageData(finalImageData, 0, 0);
+    } else {
+      // Fast OffscreenCanvas fallback path (cropped & rotated)
+      const crop = normalizeCropRect(options.crop);
+      const sx = Math.round(crop.x * srcW);
+      const sy = Math.round(crop.y * srcH);
+      const sw = Math.max(1, Math.round(crop.w * srcW));
+      const sh = Math.max(1, Math.round(crop.h * srcH));
+
+      octx.save();
+      octx.translate(outW / 2, outH / 2);
+      octx.rotate((rot * Math.PI) / 180);
+      const drawW = rotated ? outH : outW;
+      const drawH = rotated ? outW : outH;
+      octx.drawImage(bitmap, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
+      octx.restore();
+
+      if (
+        options.mode !== 'original' ||
+        options.brightness !== 0 ||
+        options.contrast !== 0 ||
+        (options.sharpness ?? 0) > 0
+      ) {
+        const imgData = octx.getImageData(0, 0, outW, outH);
+        const filtered = applyFilterToPixelData(imgData.data, outW, outH, options);
+        imgData.data.set(filtered);
+        octx.putImageData(imgData, 0, 0);
+      }
     }
-    octx.putImageData(finalImageData, 0, 0);
-  } else {
-    // Fast OffscreenCanvas fallback path (cropped & rotated)
-    const crop = normalizeCropRect(options.crop);
-    const sx = Math.round(crop.x * srcW);
-    const sy = Math.round(crop.y * srcH);
-    const sw = Math.max(1, Math.round(crop.w * srcW));
-    const sh = Math.max(1, Math.round(crop.h * srcH));
 
-    octx.save();
-    octx.translate(outW / 2, outH / 2);
-    octx.rotate((rot * Math.PI) / 180);
-    const drawW = rotated ? outH : outW;
-    const drawH = rotated ? outW : outH;
-    octx.drawImage(bitmap, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
-    octx.restore();
-
-    if (
-      options.mode !== 'original' ||
-      options.brightness !== 0 ||
-      options.contrast !== 0 ||
-      (options.sharpness ?? 0) > 0
-    ) {
-      const imgData = octx.getImageData(0, 0, outW, outH);
-      const filtered = applyFilterToPixelData(imgData.data, outW, outH, options);
-      imgData.data.set(filtered);
-      octx.putImageData(imgData, 0, 0);
-    }
+    const finalW = outCanvas.width;
+    const finalH = outCanvas.height;
+    const outBlob = await outCanvas.convertToBlob({
+      type: 'image/jpeg',
+      quality: options.quality ?? 0.80,
+    });
+    return {
+      jpegBuffer: await outBlob.arrayBuffer(),
+      width: finalW,
+      height: finalH,
+    };
+  } finally {
+    outCanvas.width = 0;
+    outCanvas.height = 0;
   }
-
-  const outBlob = await outCanvas.convertToBlob({
-    type: 'image/jpeg',
-    quality: options.quality ?? 0.86,
-  });
-  return {
-    jpegBuffer: await outBlob.arrayBuffer(),
-    width: outCanvas.width,
-    height: outCanvas.height,
-  };
 }
 
 self.onmessage = async (event: MessageEvent<VisionWorkerRequest>) => {
@@ -741,7 +754,6 @@ self.onmessage = async (event: MessageEvent<VisionWorkerRequest>) => {
         const sw = Math.max(32, Math.round(bitmap.width * sampleScale));
         const sh = Math.max(32, Math.round(bitmap.height * sampleScale));
         const probe = new OffscreenCanvas(sw, sh);
-        const pctx = probe.getContext('2d');
         let bounds: DetectedDocumentBounds = {
           crop: { x: 0, y: 0, w: 1, h: 1 },
           quad: rectToQuad({ x: 0, y: 0, w: 1, h: 1 }),
@@ -749,15 +761,21 @@ self.onmessage = async (event: MessageEvent<VisionWorkerRequest>) => {
           ...classifyPaperSize(bitmap.width, bitmap.height),
           confidence: 0,
         };
-        if (pctx) {
-          pctx.drawImage(bitmap, 0, 0, sw, sh);
-          const probeData = pctx.getImageData(0, 0, sw, sh);
-          try {
-            const cv = await getOpenCv();
-            bounds = detectQuadWithOpenCv(cv, probeData.data, sw, sh);
-          } catch {
-            bounds = detectDocumentBounds(probeData.data, sw, sh);
+        try {
+          const pctx = probe.getContext('2d');
+          if (pctx) {
+            pctx.drawImage(bitmap, 0, 0, sw, sh);
+            const probeData = pctx.getImageData(0, 0, sw, sh);
+            try {
+              const cv = await getOpenCv();
+              bounds = detectQuadWithOpenCv(cv, probeData.data, sw, sh);
+            } catch {
+              bounds = detectDocumentBounds(probeData.data, sw, sh);
+            }
           }
+        } finally {
+          probe.width = 0;
+          probe.height = 0;
         }
 
         if (!bounds.autoCropped && msg.options.fallbackQuad) {

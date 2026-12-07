@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { Suspense, lazy, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -16,12 +16,15 @@ import {
 import type { DocRecord, FilterMode, Lang, QualityPreset } from '../types/kagoj';
 import { triggerHaptic } from '../utils/haptics';
 import { COPY, formatBytes, type ThemeTokens } from '../utils/themeTokens';
-import { OcrTextModal } from './OcrTextModal';
 import { CameraScannerView } from './editor/CameraScannerView';
 import { EditorCanvas } from './editor/EditorCanvas';
 import { FilterToolbar } from './editor/FilterToolbar';
 import { PageReorderDrawer } from './editor/PageReorderDrawer';
 import { DEFAULT_CROP, useScanEditorState } from './editor/useScanEditorState';
+
+const OcrTextModal = lazy(() =>
+  import('./OcrTextModal').then((m) => ({ default: m.OcrTextModal }))
+);
 
 interface ScanEditorModalProps {
   tokens: ThemeTokens;
@@ -190,7 +193,7 @@ export const ScanEditorModal: React.FC<ScanEditorModalProps> = ({
                   style={{ backgroundColor: tokens.accent, color: tokens.accentText }}
                 >
                   <Check size={13} strokeWidth={2} />
-                  <span>{t.actionDownload}</span>
+                  <span>{lang === 'bn' ? 'ঠিক আছে' : 'Done'}</span>
                 </button>
               </form>
             ) : (
@@ -329,7 +332,7 @@ export const ScanEditorModal: React.FC<ScanEditorModalProps> = ({
               <button
                 type="button"
                 onClick={() => editor.setSaveMode('copy')}
-                className="h-7 px-3 rounded-md text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                className="apple-tactile h-7 px-3 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
                 style={{
                   backgroundColor: editor.saveMode === 'copy' ? tokens.accentSoft : 'transparent',
                   color: editor.saveMode === 'copy' ? tokens.accent : tokens.muted,
@@ -340,7 +343,7 @@ export const ScanEditorModal: React.FC<ScanEditorModalProps> = ({
               <button
                 type="button"
                 onClick={() => editor.setSaveMode('replace')}
-                className="h-7 px-3 rounded-md text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                className="apple-tactile h-7 px-3 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
                 style={{
                   backgroundColor: editor.saveMode === 'replace' ? tokens.accentSoft : 'transparent',
                   color: editor.saveMode === 'replace' ? tokens.accent : tokens.muted,
@@ -368,7 +371,6 @@ export const ScanEditorModal: React.FC<ScanEditorModalProps> = ({
             lang={lang}
             pages={editor.pages}
             onCaptureDataUrl={(url, liveHint) => editor.addDataUrlPage(url, { liveHint })}
-            onCaptureSample={() => editor.captureSamplePage(true)}
             onOpenPhoneCamera={() => nativeCameraInputRef.current?.click()}
             onOpenGallery={() => fileInputRef.current?.click()}
             onFinishToEditor={() => editor.setCameraOpen(false)}
@@ -400,14 +402,16 @@ export const ScanEditorModal: React.FC<ScanEditorModalProps> = ({
                   style={{ backgroundColor: tokens.cardAlt, borderColor: tokens.inkBorder }}
                 >
                   <div
-                    className="h-full rounded-full transition-all duration-150"
+                    className="h-full w-full origin-left rounded-full transition-transform duration-150"
                     style={{
                       backgroundColor: tokens.accent,
-                      width: `${Math.round(
-                        (editor.preparingProgress.done /
-                          Math.max(1, editor.preparingProgress.total)) *
-                          100
-                      )}%`,
+                      transform: `scaleX(${Math.max(
+                        0.05,
+                        Math.min(
+                          1,
+                          editor.preparingProgress.done / Math.max(1, editor.preparingProgress.total)
+                        )
+                      )})`,
                     }}
                   />
                 </div>
@@ -841,14 +845,16 @@ export const ScanEditorModal: React.FC<ScanEditorModalProps> = ({
       </div>
 
       {ocrOpen && editor.pages.length > 0 && (
-        <OcrTextModal
-          tokens={tokens}
-          liteMode={liteMode}
-          lang={lang}
-          title={editor.docTitle}
-          imageDataUrls={editor.pages.map((p) => p.processedDataUrl)}
-          onClose={() => setOcrOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <OcrTextModal
+            tokens={tokens}
+            liteMode={liteMode}
+            lang={lang}
+            title={editor.docTitle}
+            imageDataUrls={editor.pages.map((p) => p.processedDataUrl)}
+            onClose={() => setOcrOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

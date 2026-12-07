@@ -11,6 +11,7 @@ import type {
 import {
   autoDetectAndProcessToBlob,
   buildRawPreviewProxy,
+  capImageBlobToJpegDataUrl,
   classifyPaperSize,
   processImageBatch,
   processImageToBlob,
@@ -18,14 +19,8 @@ import {
   renderFilterThumbnailBlobFromProxy,
   type RawPreviewProxy,
 } from '../../utils/imageFilters';
-import { buildPdfFromImages, qualityToJpegScale } from '../../utils/pdfEngine';
-import { extractOcrPagesFromImages } from '../../utils/ocrExtractor';
-import {
-  renderCameraCaptureSampleDataUrl,
-  renderSampleNoteDataUrl,
-} from '../../utils/sampleDocs';
 import { clearScanHistoryDraft, saveScanHistoryDraft } from '../../utils/storage';
-import { buildFilteredTitle } from '../../utils/pdfProcessor';
+import { buildFilteredTitle } from '../../utils/pdfProcessorCore';
 import { buildAutoNoteTitle, COPY, type ThemeTokens } from '../../utils/themeTokens';
 
 export const DEFAULT_CROP: CropRect = { x: 0, y: 0, w: 1, h: 1 };
@@ -226,8 +221,13 @@ export function useScanEditorState({
   const rawProxyCacheRef = useRef<Map<string, RawPreviewProxy>>(new Map());
   const activeRawProxyRef = useRef<RawPreviewProxy | null>(null);
   const thumbSyncTimerRef = useRef<number | null>(null);
+  const pagesRef = useRef<ScannedPage[]>(pages);
+  const activeIdxRef = useRef<number>(activeIdx);
+  const geometrySeqRef = useRef<Record<string, number>>({});
 
   activeRawProxyRef.current = activeRawProxy;
+  pagesRef.current = pages;
+  activeIdxRef.current = activeIdx;
 
   const createTrackedObjectUrl = useCallback((blob: Blob): string => {
     const url = URL.createObjectURL(blob);
@@ -297,47 +297,68 @@ export function useScanEditorState({
       const built: ScannedPage[] = [];
       const defaults = getFilterPresetDefaults(initialFilter);
 
-      for (let i = 0; i < initialImages.length; i++) {
-        const res = await autoDetectAndProcessToBlob(initialImages[i], {
-          mode: initialFilter,
-          intensity: defaults.intensity,
-          brightness: defaults.brightness,
-          contrast: defaults.contrast,
-          sharpness: defaults.sharpness,
-          rotation: 0,
-          maxWidth: 900,
-        });
-        if (cancelled) return;
-        const previewUrl = createTrackedObjectUrl(res.blob);
-        built.push({
-          id: `pg-${Date.now()}-${i}`,
-          label: `Page ${i + 1}`,
-          originalDataUrl: initialImages[i],
-          processedDataUrl: previewUrl,
-          filter: initialFilter,
-          intensity: defaults.intensity,
-          brightness: defaults.brightness,
-          contrast: defaults.contrast,
-          sharpness: defaults.sharpness,
-          rotation: 0,
-          crop: res.bounds.crop,
-          autoCropRect: res.bounds.crop,
-          quad: res.bounds.quad ?? rectToQuad(res.bounds.crop),
-          autoQuad: res.bounds.quad ?? rectToQuad(res.bounds.crop),
-          autoCropped: res.bounds.autoCropped,
-          paperSizeLabel: res.bounds.aspectLabel,
-          width: res.width,
-          height: res.height,
-        });
-        setPreparingProgress({ done: i + 1, total: initialImages.length });
-      }
-      if (!cancelled) {
-        setPages(built);
-        setActiveIdx(0);
-        setIsPreparingInitialPages(false);
-        setPreparingProgress(null);
-        if (initialFilter === 'magic') {
-          setAutoEnhancedBanner(true);
+      try {
+        for (let i = 0; i < initialImages.length; i++) {
+          try {
+            const res = await autoDetectAndProcessToBlob(initialImages[i], {
+              mode: initialFilter,
+              intensity: defaults.intensity,
+              brightness: defaults.brightness,
+              contrast: defaults.contrast,
+              sharpness: defaults.sharpness,
+              rotation: 0,
+              maxWidth: 900,
+            });
+            if (cancelled) return;
+            const previewUrl = createTrackedObjectUrl(res.blob);
+            built.push({
+              id: `pg-${Date.now()}-${i}`,
+              label: `Page ${i + 1}`,
+              originalDataUrl: initialImages[i],
+              processedDataUrl: previewUrl,
+              filter: initialFilter,
+              intensity: defaults.intensity,
+              brightness: defaults.brightness,
+              contrast: defaults.contrast,
+              sharpness: defaults.sharpness,
+              rotation: 0,
+              crop: res.bounds.crop,
+              autoCropRect: res.bounds.crop,
+              quad: res.bounds.quad ?? rectToQuad(res.bounds.crop),
+              autoQuad: res.bounds.quad ?? rectToQuad(res.bounds.crop),
+              autoCropped: res.bounds.autoCropped,
+              paperSizeLabel: res.bounds.aspectLabel,
+              width: res.width,
+              height: res.height,
+            });
+          } catch (err) {
+            if (!cancelled) {
+              setErrorMsg(
+                err instanceof Error
+                  ? err.message
+                  : lang === 'bn'
+                  ? 'ছবিটি প্রসেস করা যায়নি।'
+                  : 'Failed to process one of the selected images.'
+              );
+            }
+          } finally {
+            if (!cancelled) {
+              setPreparingProgress({ done: i + 1, total: initialImages.length });
+            }
+          }
+        }
+        if (!cancelled) {
+          pagesRef.current = built;
+          setPages(built);
+          setActiveIdx(0);
+          if (initialFilter === 'magic' && built.length > 0) {
+            setAutoEnhancedBanner(true);
+          }
+        }
+      } finally {
+        if (!cancelled) {
+          setIsPreparingInitialPages(false);
+          setPreparingProgress(null);
         }
       }
     }
@@ -345,7 +366,7 @@ export function useScanEditorState({
     return () => {
       cancelled = true;
     };
-  }, [initialImages, initialFilter, initialPageMeta, skipAutoCropOnInit, createTrackedObjectUrl]);
+  }, [initialImages, initialFilter, initialPageMeta, skipAutoCropOnInit, createTrackedObjectUrl, lang]);
 
   // Build / retrieve cached 900px warped RawPreviewProxy whenever page or geometry changes
   const activeGeoKey = activePage ? buildGeometryKey(activePage) : '';
@@ -455,9 +476,25 @@ export function useScanEditorState({
   }, [activeRawProxy, activeGeoKey, createTrackedObjectUrl, revokeTrackedUrl]);
 
   // Render full uncropped preview (rotated & filtered) while manual drag-crop is active
+  const activePageId = activePage?.id;
+  const activePageOriginalUrl = activePage?.originalDataUrl;
+  const activePageFilter = activePage?.filter;
+  const activePageIntensity = activePage?.intensity;
+  const activePageBrightness = activePage?.brightness;
+  const activePageContrast = activePage?.contrast;
+  const activePageSharpness = activePage?.sharpness;
+  const activePageRotation = activePage?.rotation;
+
   useEffect(() => {
-    const page = pages[activeIdx];
-    if (!cropModeActive || !page) {
+    if (
+      !cropModeActive ||
+      !activePageId ||
+      !activePageOriginalUrl ||
+      !activePageFilter ||
+      activePageBrightness === undefined ||
+      activePageContrast === undefined ||
+      activePageRotation === undefined
+    ) {
       setUncroppedPreviewUrl((prev) => {
         revokeTrackedUrl(prev);
         return null;
@@ -465,13 +502,13 @@ export function useScanEditorState({
       return;
     }
     let cancelled = false;
-    processImageToBlob(page.originalDataUrl, {
-      mode: page.filter,
-      intensity: page.intensity ?? 100,
-      brightness: page.brightness,
-      contrast: page.contrast,
-      sharpness: page.sharpness ?? 0,
-      rotation: page.rotation,
+    processImageToBlob(activePageOriginalUrl, {
+      mode: activePageFilter,
+      intensity: activePageIntensity ?? 100,
+      brightness: activePageBrightness,
+      contrast: activePageContrast,
+      sharpness: activePageSharpness ?? 0,
+      rotation: activePageRotation,
       crop: DEFAULT_CROP,
       maxWidth: 1000,
       quality: 0.85,
@@ -486,7 +523,10 @@ export function useScanEditorState({
       })
       .catch(() => {
         if (!cancelled) {
-          setUncroppedPreviewUrl(page.originalDataUrl);
+          setUncroppedPreviewUrl((prev) => {
+            revokeTrackedUrl(prev);
+            return activePageOriginalUrl;
+          });
         }
       });
     return () => {
@@ -494,8 +534,14 @@ export function useScanEditorState({
     };
   }, [
     cropModeActive,
-    activeIdx,
-    pages,
+    activePageId,
+    activePageOriginalUrl,
+    activePageFilter,
+    activePageIntensity,
+    activePageBrightness,
+    activePageContrast,
+    activePageSharpness,
+    activePageRotation,
     createTrackedObjectUrl,
     revokeTrackedUrl,
   ]);
@@ -539,8 +585,10 @@ export function useScanEditorState({
 
   const updateActivePage = useCallback(
     async (patch: Partial<ScannedPage>) => {
-      const current = pages[activeIdx];
+      const idx = activeIdxRef.current;
+      const current = pagesRef.current[idx];
       if (!current) return;
+      const targetId = current.id;
       const merged: ScannedPage = { ...current, ...patch };
 
       const geometryChanged =
@@ -549,10 +597,16 @@ export function useScanEditorState({
       // Fast 60 FPS path: only filter/slider parameters changed — store lightweight params immediately,
       // let EditorCanvas draw synchronously (<16ms) from 900px RawPreviewProxy, and defer export to Save!
       if (!geometryChanged) {
-        setPages((prev) => prev.map((p, idx) => (idx === activeIdx ? merged : p)));
+        pagesRef.current = pagesRef.current.map((p) => (p.id === targetId ? { ...p, ...patch } : p));
+        setPages((prev) => prev.map((p) => (p.id === targetId ? { ...p, ...patch } : p)));
         scheduleThumbnailSyncFromProxy(merged);
         return;
       }
+
+      // Synchronously apply geometry fields so rapid taps (e.g. double-rotate) compose cleanly
+      const seq = (geometrySeqRef.current[targetId] = (geometrySeqRef.current[targetId] ?? 0) + 1);
+      pagesRef.current = pagesRef.current.map((p) => (p.id === targetId ? { ...p, ...patch } : p));
+      setPages((prev) => prev.map((p) => (p.id === targetId ? { ...p, ...patch } : p)));
 
       const processed = await processImageToBlob(merged.originalDataUrl, {
         mode: merged.filter,
@@ -565,22 +619,52 @@ export function useScanEditorState({
         quad: merged.quad,
         maxWidth: 900,
       });
-      const oldUrl = current.processedDataUrl;
-      merged.processedDataUrl = createTrackedObjectUrl(processed.blob);
-      merged.width = processed.width;
-      merged.height = processed.height;
-      merged.paperSizeLabel = classifyPaperSize(processed.width, processed.height).aspectLabel;
 
-      setPages((prev) => prev.map((p, idx) => (idx === activeIdx ? merged : p)));
-      window.setTimeout(() => revokeTrackedUrl(oldUrl), 500);
+      const nextUrl = createTrackedObjectUrl(processed.blob);
+      if (geometrySeqRef.current[targetId] !== seq) {
+        revokeTrackedUrl(nextUrl);
+        return;
+      }
+
+      const nextLabel = classifyPaperSize(processed.width, processed.height).aspectLabel;
+      let supersededOldUrl: string | null = null;
+
+      setPages((prev) =>
+        prev.map((p) => {
+          if (p.id !== targetId) return p;
+          supersededOldUrl = p.processedDataUrl;
+          return {
+            ...p,
+            processedDataUrl: nextUrl,
+            width: processed.width,
+            height: processed.height,
+            paperSizeLabel: nextLabel,
+          };
+        })
+      );
+      pagesRef.current = pagesRef.current.map((p) =>
+        p.id === targetId
+          ? {
+              ...p,
+              processedDataUrl: nextUrl,
+              width: processed.width,
+              height: processed.height,
+              paperSizeLabel: nextLabel,
+            }
+          : p
+      );
+
+      if (supersededOldUrl) {
+        window.setTimeout(() => revokeTrackedUrl(supersededOldUrl), 500);
+      }
     },
-    [pages, activeIdx, createTrackedObjectUrl, revokeTrackedUrl, scheduleThumbnailSyncFromProxy]
+    [createTrackedObjectUrl, revokeTrackedUrl, scheduleThumbnailSyncFromProxy]
   );
 
   // Immediately perspective-warp and auto-apply Magic Pro whenever user adjusts 4-corner crop
   const commitCropAndEnhance = useCallback(
     async (nextCrop: CropRect, nextQuad?: DocumentQuad) => {
-      const current = pages[activeIdx];
+      const current = pagesRef.current[activeIdxRef.current];
       const keepExistingFilter =
         current && current.filter !== 'original' ? current.filter : SMART_MAGIC_PRESET.filter;
       const defaults = getFilterPresetDefaults(keepExistingFilter);
@@ -596,23 +680,26 @@ export function useScanEditorState({
       });
       setAutoEnhancedBanner(true);
     },
-    [pages, activeIdx, updateActivePage]
+    [updateActivePage]
   );
 
   const applyActiveStyleToAllPages = useCallback(async () => {
-    if (!activePage || pages.length <= 1) return;
-    setApplyingAll({ stage: 'filtering', done: 0, total: pages.length });
+    const snapshotPages = pagesRef.current;
+    const targetPage = snapshotPages[activeIdxRef.current];
+    if (!targetPage || snapshotPages.length <= 1) return;
+    setErrorMsg(null);
+    setApplyingAll({ stage: 'filtering', done: 0, total: snapshotPages.length });
     try {
-      const activeIntensity = activePage.intensity ?? 100;
+      const activeIntensity = targetPage.intensity ?? 100;
       const batchResults = await processImageBatch(
-        pages.map((p) => ({
+        snapshotPages.map((p) => ({
           sourceDataUrl: p.originalDataUrl,
           options: {
-            mode: activePage.filter,
+            mode: targetPage.filter,
             intensity: activeIntensity,
-            brightness: activePage.brightness,
-            contrast: activePage.contrast,
-            sharpness: activePage.sharpness ?? 0,
+            brightness: targetPage.brightness,
+            contrast: targetPage.contrast,
+            sharpness: targetPage.sharpness ?? 0,
             rotation: p.rotation,
             crop: p.crop,
             quad: p.quad,
@@ -623,34 +710,41 @@ export function useScanEditorState({
       );
 
       const oldUrls: string[] = [];
-      const updated: ScannedPage[] = pages.map((p, idx) => {
+      const resultById = new Map(
+        snapshotPages.map((p, idx) => [p.id, batchResults[idx]] as const)
+      );
+      const updated: ScannedPage[] = pagesRef.current.map((p) => {
+        const res = resultById.get(p.id);
+        if (!res) return p;
         oldUrls.push(p.processedDataUrl);
-        const res = batchResults[idx];
         return {
           ...p,
-          filter: activePage.filter,
+          filter: targetPage.filter,
           intensity: activeIntensity,
-          brightness: activePage.brightness,
-          contrast: activePage.contrast,
-          sharpness: activePage.sharpness ?? 0,
+          brightness: targetPage.brightness,
+          contrast: targetPage.contrast,
+          sharpness: targetPage.sharpness ?? 0,
           processedDataUrl: createTrackedObjectUrl(res.blob),
           width: res.width,
           height: res.height,
         };
       });
+      pagesRef.current = updated;
       setPages(updated);
       window.setTimeout(() => oldUrls.forEach((u) => revokeTrackedUrl(u)), 500);
 
-      const filterLabel = getFilterDisplayName(activePage.filter, lang);
+      const filterLabel = getFilterDisplayName(targetPage.filter, lang);
       setApplyAllToast(
         lang === 'bn'
-          ? `সব ${pages.length} পেজে ${filterLabel} প্রয়োগ হয়েছে`
-          : `Applied ${filterLabel} to all ${pages.length} pages`
+          ? `সব ${updated.length} পেজে ${filterLabel} প্রয়োগ হয়েছে`
+          : `Applied ${filterLabel} to all ${updated.length} pages`
       );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to apply style to all pages');
     } finally {
       setApplyingAll(null);
     }
-  }, [activePage, pages, lang, createTrackedObjectUrl, revokeTrackedUrl]);
+  }, [lang, createTrackedObjectUrl, revokeTrackedUrl]);
 
   const addDataUrlPage = useCallback(
     async (
@@ -691,31 +785,31 @@ export function useScanEditorState({
           : undefined,
       });
       const previewUrl = createTrackedObjectUrl(res.blob);
-      setPages((prev) => {
-        const newPage: ScannedPage = {
-          id: `pg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          label: `Page ${prev.length + 1}`,
-          originalDataUrl: dataUrl,
-          processedDataUrl: previewUrl,
-          filter,
-          intensity,
-          brightness,
-          contrast,
-          sharpness,
-          rotation: 0,
-          crop: res.bounds.crop,
-          autoCropRect: res.bounds.crop,
-          quad: res.bounds.quad ?? rectToQuad(res.bounds.crop),
-          autoQuad: res.bounds.quad ?? rectToQuad(res.bounds.crop),
-          autoCropped: res.bounds.autoCropped,
-          paperSizeLabel: res.bounds.aspectLabel,
-          width: res.width,
-          height: res.height,
-        };
-        const next = [...prev, newPage];
-        setActiveIdx(next.length - 1);
-        return next;
-      });
+      const currentPages = pagesRef.current;
+      const newPage: ScannedPage = {
+        id: `pg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        label: `Page ${currentPages.length + 1}`,
+        originalDataUrl: dataUrl,
+        processedDataUrl: previewUrl,
+        filter,
+        intensity,
+        brightness,
+        contrast,
+        sharpness,
+        rotation: 0,
+        crop: res.bounds.crop,
+        autoCropRect: res.bounds.crop,
+        quad: res.bounds.quad ?? rectToQuad(res.bounds.crop),
+        autoQuad: res.bounds.quad ?? rectToQuad(res.bounds.crop),
+        autoCropped: res.bounds.autoCropped,
+        paperSizeLabel: res.bounds.aspectLabel,
+        width: res.width,
+        height: res.height,
+      };
+      const next = [...currentPages, newPage];
+      pagesRef.current = next;
+      setPages(next);
+      setActiveIdx(next.length - 1);
       if (filter === 'magic') {
         setAutoEnhancedBanner(true);
       }
@@ -729,52 +823,44 @@ export function useScanEditorState({
       let added = false;
       for (const file of Array.from(files)) {
         if (!file.type.startsWith('image/')) continue;
-        const reader = new FileReader();
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = () => reject(new Error('Could not read image'));
-          reader.readAsDataURL(file);
-        });
-        await addDataUrlPage(dataUrl);
-        added = true;
+        try {
+          const dataUrl = await capImageBlobToJpegDataUrl(file, 2200, 0.82);
+          await addDataUrlPage(dataUrl);
+          added = true;
+        } catch (err) {
+          setErrorMsg(
+            err instanceof Error
+              ? err.message
+              : lang === 'bn'
+              ? 'ছবিটি লোড করা যায়নি।'
+              : 'Could not import one of the selected images.'
+          );
+        }
       }
       if (added && closeCam) {
         setCameraOpen(false);
       }
     },
-    [addDataUrlPage]
-  );
-
-  const captureSamplePage = useCallback(
-    async (fromCamera: boolean) => {
-      const themes = ['physics', 'whiteboard', 'assignment', 'idcard'] as const;
-      const theme = themes[pages.length % themes.length];
-      await addDataUrlPage(
-        fromCamera
-          ? renderCameraCaptureSampleDataUrl(theme, pages.length + 1)
-          : renderSampleNoteDataUrl(theme, pages.length + 1)
-      );
-    },
-    [pages.length, addDataUrlPage]
+    [addDataUrlPage, lang]
   );
 
   const reorderPages = useCallback(
     (fromIdx: number, toIdx: number) => {
+      const currentPages = pagesRef.current;
       if (
         fromIdx === toIdx ||
         fromIdx < 0 ||
         toIdx < 0 ||
-        fromIdx >= pages.length ||
-        toIdx >= pages.length
+        fromIdx >= currentPages.length ||
+        toIdx >= currentPages.length
       ) {
         return;
       }
-      setPages((prev) => {
-        const copy = [...prev];
-        const [item] = copy.splice(fromIdx, 1);
-        copy.splice(toIdx, 0, item);
-        return copy;
-      });
+      const copy = [...currentPages];
+      const [item] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, item);
+      pagesRef.current = copy;
+      setPages(copy);
       setActiveIdx((curr) => {
         if (curr === fromIdx) return toIdx;
         if (fromIdx < curr && toIdx >= curr) return curr - 1;
@@ -782,7 +868,7 @@ export function useScanEditorState({
         return curr;
       });
     },
-    [pages.length]
+    []
   );
 
   const movePage = useCallback(
@@ -794,27 +880,45 @@ export function useScanEditorState({
 
   const deletePage = useCallback(
     (idx: number) => {
-      const target = pages[idx];
+      if (thumbSyncTimerRef.current !== null) {
+        window.clearTimeout(thumbSyncTimerRef.current);
+        thumbSyncTimerRef.current = null;
+      }
+      const currentPages = pagesRef.current;
+      const target = currentPages[idx];
       if (target) {
         window.setTimeout(() => revokeTrackedUrl(target.processedDataUrl), 300);
+        const cache = rawProxyCacheRef.current;
+        for (const [key, proxy] of cache.entries()) {
+          if (key.startsWith(`${target.id}|`)) {
+            cache.delete(key);
+            revokeTrackedUrl(proxy.dataUrl);
+          }
+        }
       }
-      if (pages.length <= 1) {
+      if (currentPages.length <= 1) {
+        pagesRef.current = [];
         setPages([]);
         setActiveIdx(0);
+        setCropModeActive(false);
         return;
       }
-      setPages((prev) => prev.filter((_, i) => i !== idx));
-      setActiveIdx((prev) => Math.max(0, Math.min(prev, pages.length - 2)));
+      const next = currentPages.filter((_, i) => i !== idx);
+      pagesRef.current = next;
+      setPages(next);
+      setActiveIdx((prev) => Math.max(0, Math.min(prev, next.length - 1)));
     },
-    [pages, revokeTrackedUrl]
+    [revokeTrackedUrl]
   );
 
   const compileCurrentPagesToPdf = useCallback(
     async (withSavingProgress: boolean) => {
+      const currentPages = pagesRef.current;
       const trimmed = docTitle.trim();
+      const { buildPdfFromImages, qualityToJpegScale } = await import('../../utils/pdfEngine');
       const { jpegQuality, maxWidth } = qualityToJpegScale(quality);
       const batchResults = await processImageBatch(
-        pages.map((p) => ({
+        currentPages.map((p) => ({
           sourceDataUrl: p.originalDataUrl,
           options: {
             mode: p.filter,
@@ -840,6 +944,7 @@ export function useScanEditorState({
       if (withSavingProgress) {
         setSavingProgress({ stage: 'building', done: 0, total: exportImages.length });
       }
+      const { extractOcrPagesFromImages } = await import('../../utils/ocrExtractor');
       const ocrPages = await extractOcrPagesFromImages(exportImages).catch(() => []);
       const pdfBytes = await buildPdfFromImages(exportImages, {
         title: finalName.replace(/\.pdf$/i, ''),
@@ -850,10 +955,10 @@ export function useScanEditorState({
       });
 
       const accentPool = [tokens.accent, '#475569', '#0D9488'];
-      const accentColor = accentPool[pages.length % accentPool.length];
+      const accentColor = accentPool[currentPages.length % accentPool.length];
       return { finalName, pdfBytes, exportImages, accentColor };
     },
-    [pages, docTitle, quality, tokens.accent]
+    [docTitle, quality, tokens.accent]
   );
 
   // Full-resolution pixel pipeline inside Web Worker runs ONLY when exporting/saving
@@ -970,7 +1075,6 @@ export function useScanEditorState({
     applyActiveStyleToAllPages,
     addDataUrlPage,
     handleImportImageFiles,
-    captureSamplePage,
     reorderPages,
     movePage,
     deletePage,

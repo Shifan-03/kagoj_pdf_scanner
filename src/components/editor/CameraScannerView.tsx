@@ -11,6 +11,7 @@ import {
 import type { DocumentQuad, Lang, ScannedPage } from '../../types/kagoj';
 import { triggerHaptic } from '../../utils/haptics';
 import {
+  capImageBlobToJpegDataUrl,
   detectDocumentQuadFromFrame,
   isQuadStable,
   isReasonableDocumentQuad,
@@ -30,7 +31,6 @@ interface CameraScannerViewProps {
   lang: Lang;
   pages: ScannedPage[];
   onCaptureDataUrl: (dataUrl: string, liveHint?: LiveCaptureHint) => Promise<void>;
-  onCaptureSample: () => Promise<void>;
   onOpenPhoneCamera: () => void;
   onOpenGallery: () => void;
   onFinishToEditor: () => void;
@@ -58,6 +58,8 @@ interface ImageCaptureApi {
 }
 
 const PROBE_MAX_WIDTH = 320;
+const CAPTURE_MAX_EDGE = 2200;
+const CAPTURE_JPEG_QUALITY = 0.82;
 const DETECT_INTERVAL_MS = 33; // ~30 FPS downscaled worker loop
 const QUAD_GRACE_HOLD_MS = 220;
 const AUTO_SHUTTER_STABILITY_MS = 1200;
@@ -65,21 +67,11 @@ const AUTO_SHUTTER_COOLDOWN_MS = 1800;
 const QUAD_STEADY_THRESHOLD = 0.02; // < 2% frame jitter
 const ANCHOR_DRIFT_THRESHOLD = 0.032; // prevents slow continuous drift from falsely locking
 
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error('Failed to read captured photo'));
-    reader.readAsDataURL(blob);
-  });
-}
-
 export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
   tokens: _tokens,
   lang,
   pages,
   onCaptureDataUrl,
-  onCaptureSample,
   onOpenPhoneCamera,
   onOpenGallery,
   onFinishToEditor,
@@ -123,6 +115,26 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
   const batchModeRef = useRef(batchMode);
   batchModeRef.current = batchMode;
 
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const onCaptureDataUrlRef = useRef(onCaptureDataUrl);
+  onCaptureDataUrlRef.current = onCaptureDataUrl;
+  const onOpenPhoneCameraRef = useRef(onOpenPhoneCamera);
+  onOpenPhoneCameraRef.current = onOpenPhoneCamera;
+  const onFinishToEditorRef = useRef(onFinishToEditor);
+  onFinishToEditorRef.current = onFinishToEditor;
+
+  const lastProjectedQuadRef = useRef<DocumentQuad | null>(null);
+  const lastStabilityPctRef = useRef<number>(0);
+
+  const updateStabilityProgress = useCallback((pct: number) => {
+    const quantized = pct <= 0 ? 0 : Math.round(pct * 40) / 40;
+    if (lastStabilityPctRef.current !== quantized) {
+      lastStabilityPctRef.current = quantized;
+      setStabilityProgress(quantized);
+    }
+  }, []);
+
   const resetQuadTracking = useCallback(() => {
     targetRawQuadRef.current = null;
     smoothedRawQuadRef.current = null;
@@ -130,9 +142,10 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
     prevSteadyQuadRef.current = null;
     anchorQuadRef.current = null;
     stableSinceRef.current = null;
+    lastProjectedQuadRef.current = null;
     setDetectedQuad(null);
-    setStabilityProgress(0);
-  }, []);
+    updateStabilityProgress(0);
+  }, [updateStabilityProgress]);
 
   const stopCameraStream = useCallback(() => {
     if (focusTimerRef.current !== null) {
@@ -142,6 +155,11 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((tr) => tr.stop());
       streamRef.current = null;
+    }
+    if (probeCanvasRef.current) {
+      probeCanvasRef.current.width = 0;
+      probeCanvasRef.current.height = 0;
+      probeCanvasRef.current = null;
     }
     imageCaptureRef.current = null;
     setCameraReady(false);
@@ -264,7 +282,7 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
         if (!cancelled) {
           setCameraReady(false);
           setCameraError(
-            lang === 'bn'
+            langRef.current === 'bn'
               ? 'লাইভ ক্যামেরা ব্লক করা আছে বা পাওয়া যায়নি। নিচের "ফোনের ক্যামেরা" বা "গ্যালারি" দিয়ে সরাসরি ছবি তোলো!'
               : 'Live camera blocked or unavailable in this browser. Use "Phone Camera" or "Gallery" below!'
           );
@@ -277,7 +295,7 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
       cancelled = true;
       stopCameraStream();
     };
-  }, [facingMode, lang, stopCameraStream]);
+  }, [facingMode, stopCameraStream]);
 
   const toggleTorch = async () => {
     const track = streamRef.current?.getVideoTracks()[0];
@@ -363,7 +381,8 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
       window.setTimeout(() => setShutterFlash(false), 180);
 
       if (!video || !stream || video.videoWidth === 0) {
-        await onCaptureSample();
+        onOpenPhoneCameraRef.current();
+        return;
       } else {
         const lockedRawQuad = targetRawQuadRef.current ?? smoothedRawQuadRef.current;
         const liveHint: LiveCaptureHint | undefined =
@@ -377,64 +396,55 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
 
         let capturedDataUrl: string | null = null;
 
-        // Primary path: full-resolution sensor grab via ImageCapture.takePhoto()
+        // Primary path: full-sensor grab downscaled intelligently to crisp 2200px bounds
         if (imageCaptureRef.current) {
           try {
             const photoBlob = await imageCaptureRef.current.takePhoto();
             if (photoBlob && photoBlob.size > 0) {
-              capturedDataUrl = await blobToDataUrl(photoBlob);
+              capturedDataUrl = await capImageBlobToJpegDataUrl(
+                photoBlob,
+                CAPTURE_MAX_EDGE,
+                CAPTURE_JPEG_QUALITY
+              );
             }
           } catch {
             capturedDataUrl = null;
           }
         }
 
-        // High-res offscreen canvas fallback (using full videoWidth x videoHeight)
+        // Bounded offscreen canvas fallback (max 2200px longest edge)
         if (!capturedDataUrl) {
           const canvas = document.createElement('canvas');
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            capturedDataUrl = canvas.toDataURL('image/jpeg', 0.95);
+          try {
+            const scale = Math.min(
+              1,
+              CAPTURE_MAX_EDGE / Math.max(1, video.videoWidth, video.videoHeight)
+            );
+            canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+            canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+              capturedDataUrl = canvas.toDataURL('image/jpeg', CAPTURE_JPEG_QUALITY);
+            }
+          } finally {
+            canvas.width = 0;
+            canvas.height = 0;
           }
-          canvas.width = 0;
-          canvas.height = 0;
         }
 
         if (capturedDataUrl) {
-          await onCaptureDataUrl(capturedDataUrl, liveHint);
+          await onCaptureDataUrlRef.current(capturedDataUrl, liveHint);
         }
       }
 
       if (!batchModeRef.current) {
-        onFinishToEditor();
+        onFinishToEditorRef.current();
       }
     } finally {
       capturingRef.current = false;
     }
-  }, [onCaptureDataUrl, onCaptureSample, onFinishToEditor]);
-
-  const triggerSample = async () => {
-    if (capturingRef.current) return;
-    capturingRef.current = true;
-    try {
-      try {
-        navigator.vibrate?.(40);
-      } catch {
-        // Ignore
-      }
-      setShutterFlash(true);
-      window.setTimeout(() => setShutterFlash(false), 180);
-      await onCaptureSample();
-      if (!batchModeRef.current) {
-        onFinishToEditor();
-      }
-    } finally {
-      capturingRef.current = false;
-    }
-  };
+  }, []);
 
   // 30 FPS real-time 320px worker document edge tracking + 60 FPS EMA overlay interpolation + 1.2s stability auto-capture
   useEffect(() => {
@@ -484,8 +494,11 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
             prevSteadyQuadRef.current = null;
             anchorQuadRef.current = null;
             stableSinceRef.current = null;
-            setDetectedQuad(null);
-            setStabilityProgress(0);
+            if (lastProjectedQuadRef.current !== null) {
+              lastProjectedQuadRef.current = null;
+              setDetectedQuad(null);
+            }
+            updateStabilityProgress(0);
           }
           return;
         }
@@ -497,7 +510,7 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
           stableSinceRef.current = null;
           anchorQuadRef.current = bounds.quad;
           prevSteadyQuadRef.current = bounds.quad;
-          setStabilityProgress(0);
+          updateStabilityProgress(0);
           return;
         }
 
@@ -505,7 +518,7 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
           stableSinceRef.current = null;
           anchorQuadRef.current = bounds.quad;
           prevSteadyQuadRef.current = bounds.quad;
-          setStabilityProgress(0);
+          updateStabilityProgress(0);
           return;
         }
 
@@ -516,7 +529,7 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
         if (!prev || !anchor) {
           anchorQuadRef.current = bounds.quad;
           stableSinceRef.current = probeNow;
-          setStabilityProgress(0.06);
+          updateStabilityProgress(0.06);
           return;
         }
 
@@ -529,19 +542,19 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
           }
           const elapsed = probeNow - stableSinceRef.current;
           const pct = Math.min(1, elapsed / AUTO_SHUTTER_STABILITY_MS);
-          setStabilityProgress(pct);
+          updateStabilityProgress(pct);
 
           if (pct >= 1) {
             lastAutoCaptureRef.current = probeNow;
             stableSinceRef.current = null;
             anchorQuadRef.current = null;
-            setStabilityProgress(0);
+            updateStabilityProgress(0);
             await captureFromLiveVideo();
           }
         } else {
           anchorQuadRef.current = bounds.quad;
           stableSinceRef.current = probeNow;
-          setStabilityProgress(0.04);
+          updateStabilityProgress(0.04);
         }
       } catch {
         // Ignore transient camera probe errors
@@ -580,7 +593,18 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
           box.clientWidth,
           box.clientHeight
         );
-        setDetectedQuad(projected);
+        const prevProj = lastProjectedQuadRef.current;
+        const moved =
+          !prevProj ||
+          projected.some(
+            (pt, i) =>
+              Math.abs(pt.x - prevProj[i].x) > 0.002 ||
+              Math.abs(pt.y - prevProj[i].y) > 0.002
+          );
+        if (moved) {
+          lastProjectedQuadRef.current = projected;
+          setDetectedQuad(projected);
+        }
       }
 
       rafId = window.requestAnimationFrame(tick);
@@ -591,7 +615,7 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
       active = false;
       window.cancelAnimationFrame(rafId);
     };
-  }, [cameraReady, cameraError, autoShutter, captureFromLiveVideo]);
+  }, [cameraReady, cameraError, autoShutter, captureFromLiveVideo, updateStabilityProgress]);
 
   const quadPointsStr = detectedQuad
     ? detectedQuad.map((p) => `${(p.x * 100).toFixed(2)},${(p.y * 100).toFixed(2)}`).join(' ')
@@ -964,7 +988,7 @@ export const CameraScannerView: React.FC<CameraScannerViewProps> = ({
           )}
           <button
             type="button"
-            onClick={cameraReady ? captureFromLiveVideo : triggerSample}
+            onClick={cameraReady ? captureFromLiveVideo : onOpenPhoneCamera}
             aria-label="Capture photo"
             className="min-h-[48px] h-12 px-6 rounded-full flex items-center justify-center gap-2 cursor-pointer border-2 border-white/80 transition-transform duration-150 active:scale-[0.96] text-sm font-semibold whitespace-nowrap bg-[#10B981] text-[#042F2E]"
           >

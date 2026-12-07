@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Download,
@@ -22,11 +22,13 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { DocRecord, Lang, ToolType } from '../types/kagoj';
+import { ErrorBoundary } from './ErrorBoundary';
 import { triggerHaptic } from '../utils/haptics';
-import { verifyPassword } from '../utils/pdfEngine';
-import { renderPdfPagesToDataUrls } from '../utils/pdfRenderer';
 import { COPY, formatBytes, formatPages, type ThemeTokens } from '../utils/themeTokens';
-import { OcrTextModal } from './OcrTextModal';
+
+const OcrTextModal = lazy(() =>
+  import('./OcrTextModal').then((m) => ({ default: m.OcrTextModal }))
+);
 
 interface PdfViewerModalProps {
   tokens: ThemeTokens;
@@ -77,31 +79,42 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const [nativeError, setNativeError] = useState<string | null>(null);
 
   const pageRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const renderedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     setUnlocked(!doc.isLocked);
     setPasswordInput('');
     setPwError(null);
     setActivePageIdx(0);
-    setNativePages(null);
-    setNativeError(null);
   }, [doc.id, doc.isLocked]);
+
+  useEffect(() => {
+    renderedKeyRef.current = null;
+    setNativePages(null);
+    setNativeLoading(false);
+    setNativeError(null);
+  }, [doc.id, doc.isLocked, doc.updatedAt]);
 
   useEffect(() => {
     if (!unlocked) return;
     const hasMissingThumbs = doc.pageThumbnails.some((thumb) => !thumb);
     if (viewerMode !== 'pdf' && !hasMissingThumbs) return;
-    if (nativePages && nativePages.length > 0) return;
+    const targetKey = `${doc.id}:${doc.updatedAt}`;
+    if (renderedKeyRef.current === targetKey) return;
 
+    renderedKeyRef.current = targetKey;
     let cancelled = false;
     setNativeLoading(true);
     setNativeError(null);
 
-    renderPdfPagesToDataUrls(doc.pdfBytes, {
-      targetWidth: 1450,
-      jpegQuality: 0.9,
-      maxPagesToRender: 60,
-    })
+    import('../utils/pdfRenderer')
+      .then(({ renderPdfPagesToDataUrls }) =>
+        renderPdfPagesToDataUrls(doc.pdfBytes, {
+          targetWidth: 1450,
+          jpegQuality: 0.82,
+          maxPagesToRender: 60,
+        })
+      )
       .then((res) => {
         if (!cancelled) {
           setNativePages(res.pageThumbnails);
@@ -124,11 +137,28 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
     return () => {
       cancelled = true;
+      if (renderedKeyRef.current === targetKey) {
+        renderedKeyRef.current = null;
+      }
     };
-  }, [unlocked, viewerMode, doc.id, doc.pdfBytes, doc.pageThumbnails, nativePages, lang]);
+  }, [unlocked, viewerMode, doc.id, doc.updatedAt, doc.pdfBytes, doc.pageThumbnails, lang]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || ocrOpen) return;
+      if (mobileSheetOpen) {
+        setMobileSheetOpen(false);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [ocrOpen, mobileSheetOpen, onClose]);
 
   const handleUnlockAttempt = async (e: React.FormEvent) => {
     e.preventDefault();
+    const { verifyPassword } = await import('../utils/pdfEngine');
     const ok = await verifyPassword(passwordInput, doc.passwordHash);
     if (ok) {
       setUnlocked(true);
@@ -138,19 +168,49 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     }
   };
 
+  const printCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      printCleanupRef.current?.();
+      printCleanupRef.current = null;
+    };
+  }, []);
+
   const handlePrint = () => {
+    printCleanupRef.current?.();
     const blob = new Blob([new Uint8Array(doc.pdfBytes)], { type: 'application/pdf' });
     const url = URL.createObjectURL(blob);
     const iframe = document.createElement('iframe');
-    iframe.style.display = 'none';
+    iframe.style.visibility = 'hidden';
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
     iframe.src = url;
     document.body.appendChild(iframe);
+
+    let timerId = 0;
+    const cleanup = () => {
+      if (timerId) window.clearTimeout(timerId);
+      URL.revokeObjectURL(url);
+      iframe.remove();
+      if (printCleanupRef.current === cleanup) {
+        printCleanupRef.current = null;
+      }
+    };
+    printCleanupRef.current = cleanup;
+
     iframe.onload = () => {
-      iframe.contentWindow?.print();
-      window.setTimeout(() => {
-        URL.revokeObjectURL(url);
-        iframe.remove();
-      }, 2000);
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch {
+        // Ignore cross-origin or browser print preview restrictions
+      }
+      timerId = window.setTimeout(cleanup, 60000);
     };
   };
 
@@ -527,7 +587,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setViewerMode('scroll')}
-                  className="h-7 px-3 rounded-md text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+                  className="h-7 px-3 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap"
                   style={{
                     backgroundColor: viewerMode === 'scroll' ? tokens.accentSoft : 'transparent',
                     color: viewerMode === 'scroll' ? tokens.accent : tokens.muted,
@@ -538,7 +598,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setViewerMode('pdf')}
-                  className="h-7 px-3 rounded-md text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
+                  className="h-7 px-3 rounded-md text-xs font-medium cursor-pointer whitespace-nowrap"
                   style={{
                     backgroundColor: viewerMode === 'pdf' ? tokens.accentSoft : 'transparent',
                     color: viewerMode === 'pdf' ? tokens.accent : tokens.muted,
@@ -670,7 +730,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                       className="w-full flex flex-col items-center gap-2"
                     >
                       <div
-                        className="kagoj-bx rounded-xl p-2 sm:p-3 bg-white transition-all"
+                        className="kagoj-bx rounded-xl p-2 sm:p-3 bg-white"
                         style={{
                           width: `min(100%, ${Math.round(680 * zoom)}px)`,
                           borderColor:
@@ -861,15 +921,19 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       )}
 
       {ocrOpen && (
-        <OcrTextModal
-          tokens={tokens}
-          liteMode={liteMode}
-          lang={lang}
-          title={doc.title}
-          doc={doc}
-          onClose={() => setOcrOpen(false)}
-          onUpdateDoc={onUpdateDoc}
-        />
+        <ErrorBoundary lang={lang}>
+          <Suspense fallback={null}>
+            <OcrTextModal
+              tokens={tokens}
+              liteMode={liteMode}
+              lang={lang}
+              title={doc.title}
+              doc={doc}
+              onClose={() => setOcrOpen(false)}
+              onUpdateDoc={onUpdateDoc}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
     </div>
   );

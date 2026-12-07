@@ -153,7 +153,7 @@ function runVisionRequest(
 function arrayBufferToDataUrl(buffer: ArrayBuffer, mime = 'image/jpeg'): string {
   const bytes = new Uint8Array(buffer);
   let binary = '';
-  const chunkSize = 0x8000;
+  const chunkSize = 0x2000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
     const chunk = bytes.subarray(i, i + chunkSize);
     binary += String.fromCharCode(...chunk);
@@ -269,10 +269,13 @@ export async function processImageToBlob(
 
   const img = await loadImageElement(sourceDataUrl);
   const canvasResult = await renderImageToCanvasWithPixelWorker(img, options);
-  const blob = await canvasToJpegBlob(canvasResult.canvas, options.quality ?? 0.86);
-  canvasResult.canvas.width = 0;
-  canvasResult.canvas.height = 0;
-  return { blob, width: canvasResult.width, height: canvasResult.height };
+  try {
+    const blob = await canvasToJpegBlob(canvasResult.canvas, options.quality ?? 0.80);
+    return { blob, width: canvasResult.width, height: canvasResult.height };
+  } finally {
+    canvasResult.canvas.width = 0;
+    canvasResult.canvas.height = 0;
+  }
 }
 
 /**
@@ -330,10 +333,13 @@ export async function processImageDataUrl(
 
   const img = await loadImageElement(sourceDataUrl);
   const { canvas, width, height } = await renderImageToCanvasWithPixelWorker(img, options);
-  const dataUrl = canvas.toDataURL('image/jpeg', options.quality ?? 0.86);
-  canvas.width = 0;
-  canvas.height = 0;
-  return { dataUrl, width, height };
+  try {
+    const dataUrl = canvas.toDataURL('image/jpeg', options.quality ?? 0.80);
+    return { dataUrl, width, height };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 /**
@@ -470,14 +476,17 @@ export async function autoDetectAndProcessToBlob(
     }
   }
 
-  const dataResult = await autoDetectAndProcessDataUrlFallback(sourceDataUrl, options);
-  const res = await fetch(dataResult.dataUrl);
-  return {
-    blob: await res.blob(),
-    width: dataResult.width,
-    height: dataResult.height,
-    bounds: dataResult.bounds,
-  };
+  const { canvas, width, height, bounds } = await autoDetectAndProcessCanvasFallback(
+    sourceDataUrl,
+    options
+  );
+  try {
+    const blob = await canvasToJpegBlob(canvas, options.quality ?? 0.80);
+    return { blob, width, height, bounds };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 export async function autoDetectAndProcessDataUrl(
@@ -526,14 +535,24 @@ export async function autoDetectAndProcessDataUrl(
       // Fall back below
     }
   }
-  return autoDetectAndProcessDataUrlFallback(sourceDataUrl, options);
+  const { canvas, width, height, bounds } = await autoDetectAndProcessCanvasFallback(
+    sourceDataUrl,
+    options
+  );
+  try {
+    const dataUrl = canvas.toDataURL('image/jpeg', options.quality ?? 0.80);
+    return { dataUrl, width, height, bounds };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
-async function autoDetectAndProcessDataUrlFallback(
+async function autoDetectAndProcessCanvasFallback(
   sourceDataUrl: string,
   options: AutoDetectProcessOptions
 ): Promise<{
-  dataUrl: string;
+  canvas: HTMLCanvasElement;
   width: number;
   height: number;
   bounds: DetectedDocumentBounds;
@@ -547,7 +566,6 @@ async function autoDetectAndProcessDataUrlFallback(
   const probe = document.createElement('canvas');
   probe.width = sw;
   probe.height = sh;
-  const pctx = probe.getContext('2d');
   let bounds: DetectedDocumentBounds = {
     crop: { x: 0, y: 0, w: 1, h: 1 },
     quad: rectToQuad({ x: 0, y: 0, w: 1, h: 1 }),
@@ -555,13 +573,17 @@ async function autoDetectAndProcessDataUrlFallback(
     ...classifyPaperSize(img.naturalWidth, img.naturalHeight),
     confidence: 0,
   };
-  if (pctx) {
-    pctx.drawImage(img, 0, 0, sw, sh);
-    const probeData = pctx.getImageData(0, 0, sw, sh);
-    bounds = detectDocumentBounds(probeData.data, sw, sh);
+  try {
+    const pctx = probe.getContext('2d');
+    if (pctx) {
+      pctx.drawImage(img, 0, 0, sw, sh);
+      const probeData = pctx.getImageData(0, 0, sw, sh);
+      bounds = detectDocumentBounds(probeData.data, sw, sh);
+    }
+  } finally {
+    probe.width = 0;
+    probe.height = 0;
   }
-  probe.width = 0;
-  probe.height = 0;
 
   if (!bounds.autoCropped && options.fallbackQuad) {
     const remapped = options.fallbackVideoSize
@@ -597,11 +619,8 @@ async function autoDetectAndProcessDataUrlFallback(
     maxWidth: options.maxWidth,
     quality: options.quality,
   });
-  const dataUrl = canvas.toDataURL('image/jpeg', options.quality ?? 0.86);
-  canvas.width = 0;
-  canvas.height = 0;
 
-  return { dataUrl, width, height, bounds };
+  return { canvas, width, height, bounds };
 }
 
 async function renderImageToCanvasWithPixelWorker(
@@ -628,30 +647,36 @@ async function renderImageToCanvasWithPixelWorker(
   const canvas = document.createElement('canvas');
   canvas.width = outW;
   canvas.height = outH;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable');
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
 
-  ctx.save();
-  ctx.translate(outW / 2, outH / 2);
-  ctx.rotate((rot * Math.PI) / 180);
-  const drawW = rotated ? outH : outW;
-  const drawH = rotated ? outW : outH;
-  ctx.drawImage(img, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
-  ctx.restore();
+    ctx.save();
+    ctx.translate(outW / 2, outH / 2);
+    ctx.rotate((rot * Math.PI) / 180);
+    const drawW = rotated ? outH : outW;
+    const drawH = rotated ? outW : outH;
+    ctx.drawImage(img, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
 
-  if (
-    options.mode !== 'original' ||
-    options.brightness !== 0 ||
-    options.contrast !== 0 ||
-    (options.sharpness ?? 0) > 0
-  ) {
-    const imgData = ctx.getImageData(0, 0, outW, outH);
-    const filtered = await applyFilterWithPixelWorker(imgData.data, outW, outH, options);
-    imgData.data.set(filtered);
-    ctx.putImageData(imgData, 0, 0);
+    if (
+      options.mode !== 'original' ||
+      options.brightness !== 0 ||
+      options.contrast !== 0 ||
+      (options.sharpness ?? 0) > 0
+    ) {
+      const imgData = ctx.getImageData(0, 0, outW, outH);
+      const filtered = await applyFilterWithPixelWorker(imgData.data, outW, outH, options);
+      imgData.data.set(filtered);
+      ctx.putImageData(imgData, 0, 0);
+    }
+
+    return { canvas, width: outW, height: outH };
+  } catch (err) {
+    canvas.width = 0;
+    canvas.height = 0;
+    throw err;
   }
-
-  return { canvas, width: outW, height: outH };
 }
 
 function canvasToJpegBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
@@ -674,6 +699,51 @@ export function loadImageElement(src: string): Promise<HTMLImageElement> {
     img.onerror = () => reject(new Error('Failed to load image'));
     img.src = src;
   });
+}
+
+export async function capImageBlobToJpegDataUrl(
+  blob: Blob,
+  maxDimension = 2200,
+  quality = 0.82
+): Promise<string> {
+  const canvas = document.createElement('canvas');
+  try {
+    if (typeof createImageBitmap === 'function') {
+      const bitmap = await createImageBitmap(blob);
+      try {
+        const scale = Math.min(1, maxDimension / Math.max(1, bitmap.width, bitmap.height));
+        const w = Math.max(1, Math.round(bitmap.width * scale));
+        const h = Math.max(1, Math.round(bitmap.height * scale));
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Canvas 2D context unavailable');
+        ctx.drawImage(bitmap, 0, 0, w, h);
+        return canvas.toDataURL('image/jpeg', quality);
+      } finally {
+        bitmap.close();
+      }
+    }
+
+    const objUrl = URL.createObjectURL(blob);
+    try {
+      const img = await loadImageElement(objUrl);
+      const scale = Math.min(1, maxDimension / Math.max(1, img.naturalWidth, img.naturalHeight));
+      const w = Math.max(1, Math.round(img.naturalWidth * scale));
+      const h = Math.max(1, Math.round(img.naturalHeight * scale));
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas 2D context unavailable');
+      ctx.drawImage(img, 0, 0, w, h);
+      return canvas.toDataURL('image/jpeg', quality);
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 export interface RawPreviewProxy {
@@ -715,45 +785,47 @@ export async function buildRawPreviewProxy(
     crop: options.crop,
     quad: options.quad,
     maxWidth: options.maxWidth ?? 900,
-    quality: 0.92,
+    quality: 0.85,
   });
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) {
-    throw new Error('Canvas 2D context unavailable for proxy decode');
-  }
-
-  if (typeof createImageBitmap === 'function') {
-    const bmp = await createImageBitmap(blob);
-    try {
-      ctx.drawImage(bmp, 0, 0, width, height);
-    } finally {
-      bmp.close();
+  try {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      throw new Error('Canvas 2D context unavailable for proxy decode');
     }
-  } else {
-    const objUrl = URL.createObjectURL(blob);
-    try {
-      const img = await loadImageElement(objUrl);
-      ctx.drawImage(img, 0, 0, width, height);
-    } finally {
-      URL.revokeObjectURL(objUrl);
+
+    if (typeof createImageBitmap === 'function') {
+      const bmp = await createImageBitmap(blob);
+      try {
+        ctx.drawImage(bmp, 0, 0, width, height);
+      } finally {
+        bmp.close();
+      }
+    } else {
+      const objUrl = URL.createObjectURL(blob);
+      try {
+        const img = await loadImageElement(objUrl);
+        ctx.drawImage(img, 0, 0, width, height);
+      } finally {
+        URL.revokeObjectURL(objUrl);
+      }
     }
+
+    const imgData = ctx.getImageData(0, 0, width, height);
+    return {
+      key: options.key,
+      blob,
+      width,
+      height,
+      rgba: imgData.data,
+    };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
   }
-
-  const imgData = ctx.getImageData(0, 0, width, height);
-  canvas.width = 0;
-  canvas.height = 0;
-
-  return {
-    key: options.key,
-    blob,
-    width,
-    height,
-    rgba: imgData.data,
-  };
 }
 
 /**
@@ -796,43 +868,45 @@ export async function renderFilterThumbnailBlobFromProxy(
   const th = Math.max(16, Math.round(proxy.height * scale));
 
   const srcCanvas = document.createElement('canvas');
-  srcCanvas.width = proxy.width;
-  srcCanvas.height = proxy.height;
-  const sctx = srcCanvas.getContext('2d');
-  if (sctx) {
-    const srcData = sctx.createImageData(proxy.width, proxy.height);
-    srcData.data.set(proxy.rgba);
-    sctx.putImageData(srcData, 0, 0);
-  }
-
   const dstCanvas = document.createElement('canvas');
-  dstCanvas.width = tw;
-  dstCanvas.height = th;
-  const dctx = dstCanvas.getContext('2d');
-  if (!dctx) {
+  try {
+    srcCanvas.width = proxy.width;
+    srcCanvas.height = proxy.height;
+    const sctx = srcCanvas.getContext('2d');
+    if (sctx) {
+      const srcData = sctx.createImageData(proxy.width, proxy.height);
+      srcData.data.set(proxy.rgba);
+      sctx.putImageData(srcData, 0, 0);
+    }
+
+    dstCanvas.width = tw;
+    dstCanvas.height = th;
+    const dctx = dstCanvas.getContext('2d');
+    if (!dctx) {
+      throw new Error('2D context unavailable');
+    }
+    dctx.drawImage(srcCanvas, 0, 0, tw, th);
     srcCanvas.width = 0;
     srcCanvas.height = 0;
-    throw new Error('2D context unavailable');
-  }
-  dctx.drawImage(srcCanvas, 0, 0, tw, th);
-  srcCanvas.width = 0;
-  srcCanvas.height = 0;
 
-  if (
-    options.mode !== 'original' ||
-    options.brightness !== 0 ||
-    options.contrast !== 0 ||
-    (options.sharpness ?? 0) > 0
-  ) {
-    const tiny = dctx.getImageData(0, 0, tw, th);
-    const filtered = applyFilterToPixelData(tiny.data, tw, th, options);
-    tiny.data.set(filtered);
-    dctx.putImageData(tiny, 0, 0);
-  }
+    if (
+      options.mode !== 'original' ||
+      options.brightness !== 0 ||
+      options.contrast !== 0 ||
+      (options.sharpness ?? 0) > 0
+    ) {
+      const tiny = dctx.getImageData(0, 0, tw, th);
+      const filtered = applyFilterToPixelData(tiny.data, tw, th, options);
+      tiny.data.set(filtered);
+      dctx.putImageData(tiny, 0, 0);
+    }
 
-  const blob = await canvasToJpegBlob(dstCanvas, 0.72);
-  dstCanvas.width = 0;
-  dstCanvas.height = 0;
-  return blob;
+    return await canvasToJpegBlob(dstCanvas, 0.72);
+  } finally {
+    srcCanvas.width = 0;
+    srcCanvas.height = 0;
+    dstCanvas.width = 0;
+    dstCanvas.height = 0;
+  }
 }
 

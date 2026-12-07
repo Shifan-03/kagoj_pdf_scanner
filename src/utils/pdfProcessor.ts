@@ -1,16 +1,19 @@
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { DocRecord } from '../types/kagoj';
 import { buildFilteredTitle, resolvePdfRenderScale } from './pdfProcessorCore';
 
 export { buildFilteredTitle, resolvePdfRenderScale } from './pdfProcessorCore';
 
 let workerConfigured = false;
-function ensurePdfWorker(): void {
+async function getPdfJs() {
+  const [pdfjsLib, workerMod] = await Promise.all([
+    import('pdfjs-dist'),
+    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+  ]);
   if (!workerConfigured) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+    pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
     workerConfigured = true;
   }
+  return pdfjsLib;
 }
 
 export interface HydratedPdfPage {
@@ -50,8 +53,8 @@ export async function hydratePdfPagesForEditor(
   pageCount: number;
   pages: HydratedPdfPage[];
 }> {
-  ensurePdfWorker();
-  const jpegQuality = options.jpegQuality ?? 0.92;
+  const pdfjsLib = await getPdfJs();
+  const jpegQuality = options.jpegQuality ?? 0.82;
   const maxPages = options.maxPages ?? 120;
 
   const loadingTask = pdfjsLib.getDocument({
@@ -70,7 +73,15 @@ export async function hydratePdfPagesForEditor(
     options.signal.addEventListener('abort', onAbort, { once: true });
   }
 
-  const pdfDoc = await loadingTask.promise;
+  let pdfDoc;
+  try {
+    pdfDoc = await loadingTask.promise;
+  } catch (err) {
+    if (options.signal?.aborted) {
+      throw new DOMException('PDF hydration aborted', 'AbortError');
+    }
+    throw err;
+  }
 
   try {
     const total = Math.min(pdfDoc.numPages, maxPages);
@@ -79,45 +90,47 @@ export async function hydratePdfPagesForEditor(
     const pages: HydratedPdfPage[] = [];
     const canvas = document.createElement('canvas');
 
-    for (let pageNum = 1; pageNum <= total; pageNum++) {
-      if (options.signal?.aborted) {
-        throw new DOMException('PDF hydration aborted', 'AbortError');
+    try {
+      for (let pageNum = 1; pageNum <= total; pageNum++) {
+        if (options.signal?.aborted) {
+          throw new DOMException('PDF hydration aborted', 'AbortError');
+        }
+        const page = await pdfDoc.getPage(pageNum);
+        try {
+          const baseViewport = page.getViewport({ scale: 1 });
+          const scale = resolvePdfRenderScale(baseViewport.width, baseViewport.height, {
+            scale: options.scale,
+            maxDimension: options.maxDimension,
+          });
+          const viewport = page.getViewport({ scale });
+          const outW = Math.max(1, Math.round(viewport.width));
+          const outH = Math.max(1, Math.round(viewport.height));
+
+          canvas.width = outW;
+          canvas.height = outH;
+
+          await page.render({
+            canvas,
+            viewport,
+            background: '#ffffff',
+          }).promise;
+
+          const dataUrl = canvas.toDataURL('image/jpeg', jpegQuality);
+          pages.push({ dataUrl, width: outW, height: outH });
+        } finally {
+          page.cleanup();
+        }
+
+        options.onProgress?.({ done: pageNum, total });
+        // Yield briefly to keep UI animations & progress pill responsive on multi-page PDFs
+        if (pageNum < total) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        }
       }
-      const page = await pdfDoc.getPage(pageNum);
-      try {
-        const baseViewport = page.getViewport({ scale: 1 });
-        const scale = resolvePdfRenderScale(baseViewport.width, baseViewport.height, {
-          scale: options.scale,
-          maxDimension: options.maxDimension,
-        });
-        const viewport = page.getViewport({ scale });
-        const outW = Math.max(1, Math.round(viewport.width));
-        const outH = Math.max(1, Math.round(viewport.height));
-
-        canvas.width = outW;
-        canvas.height = outH;
-
-        await page.render({
-          canvas,
-          viewport,
-          background: '#ffffff',
-        }).promise;
-
-        const dataUrl = canvas.toDataURL('image/jpeg', jpegQuality);
-        pages.push({ dataUrl, width: outW, height: outH });
-      } finally {
-        page.cleanup();
-      }
-
-      options.onProgress?.({ done: pageNum, total });
-      // Yield briefly to keep UI animations & progress pill responsive on multi-page PDFs
-      if (pageNum < total) {
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-      }
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
     }
-
-    canvas.width = 0;
-    canvas.height = 0;
 
     return {
       pageCount: pdfDoc.numPages,

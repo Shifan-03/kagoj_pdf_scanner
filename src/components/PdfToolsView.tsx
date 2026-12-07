@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -17,26 +17,14 @@ import {
   Unlock,
   Upload,
 } from 'lucide-react';
-import { PDFDocument } from 'pdf-lib';
 import type { DocRecord, Lang, QualityPreset, ToolType } from '../types/kagoj';
-import { processImageBatch } from '../utils/imageFilters';
-import {
-  buildPdfFromImages,
-  compressPdfToTargetSize,
-  hashPassword,
-  mergePdfBytes,
-  qualityToJpegScale,
-  reorderAndDeletePdfBytes,
-  splitPdfBytes,
-  verifyPassword,
-  type BinarySearchCompressionProgress,
-} from '../utils/pdfEngine';
-import {
-  renderPdfPagesToDataUrls,
-  renderSinglePdfPageDataUrl,
-} from '../utils/pdfRenderer';
+import { ErrorBoundary } from './ErrorBoundary';
+import type { BinarySearchCompressionProgress } from '../utils/pdfEngineCore';
 import { COPY, formatBytes, formatPages, type ThemeTokens } from '../utils/themeTokens';
-import { CoverPageBuilderModal } from './CoverPageBuilderModal';
+
+const CoverPageBuilderModal = lazy(() =>
+  import('./CoverPageBuilderModal').then((m) => ({ default: m.CoverPageBuilderModal }))
+);
 
 interface PdfToolsViewProps {
   tokens: ThemeTokens;
@@ -125,6 +113,8 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
       setPageOrder(Array.from({ length: selectedDoc.pageCount }, (_, i) => i));
       setSplitRange(selectedDoc.pageCount > 1 ? `1-${Math.min(2, selectedDoc.pageCount)}` : '1');
     }
+    setCompressResult(null);
+    setCompressProgress(null);
     setErrorMsg(null);
   }, [selectedDoc?.id, selectedDoc?.pageCount]);
 
@@ -133,6 +123,10 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
     setErrorMsg(null);
     setBusy(true);
     try {
+      const [{ PDFDocument }, { renderPdfPagesToDataUrls }] = await Promise.all([
+        import('pdf-lib'),
+        import('../utils/pdfRenderer'),
+      ]);
       for (const file of Array.from(files)) {
         if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
           setErrorMsg('Please choose a valid .pdf file.');
@@ -178,24 +172,34 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
   ];
 
   // Action Handlers
+  const lockedNotice =
+    lang === 'bn'
+      ? 'এই PDF-টি পাসওয়ার্ড লক করা। ব্যবহার করার আগে আনলক করো।'
+      : 'This PDF is password-locked. Unlock it first in the Lock tab.';
+
   const runMerge = async () => {
     setErrorMsg(null);
     const chosen = mergeIds
       .map((id) => docs.find((d) => d.id === id))
-      .filter((d): d is DocRecord => Boolean(d));
+      .filter((d): d is DocRecord => Boolean(d && !d.isLocked));
     if (chosen.length < 2) {
       setErrorMsg(
-        lang === 'bn' ? 'মার্জ করতে অন্তত ২টি PDF বেছে নাও।' : 'Select at least 2 PDFs to merge.'
+        lang === 'bn'
+          ? 'মার্জ করতে কমপক্ষে ২টি আনলক করা PDF বেছে নাও।'
+          : 'Select at least 2 unlocked PDFs to merge.'
       );
       return;
     }
     setBusy(true);
     try {
+      const { mergePdfBytes } = await import('../utils/pdfEngine');
       const { pdfBytes, pageCount } = await mergePdfBytes(
         chosen.map((d) => d.pdfBytes),
         mergeName
       );
-      const thumbs = chosen.flatMap((d) => d.pageThumbnails);
+      const thumbs = chosen.flatMap((d) =>
+        Array.from({ length: d.pageCount }, (_, i) => d.pageThumbnails[i] ?? '')
+      );
       const finalName = mergeName.trim().toLowerCase().endsWith('.pdf')
         ? mergeName.trim()
         : `${mergeName.trim() || 'Merged'}.pdf`;
@@ -223,9 +227,17 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
 
   const runSplit = async () => {
     if (!selectedDoc) return;
+    if (selectedDoc.isLocked) {
+      setErrorMsg(lockedNotice);
+      return;
+    }
     setErrorMsg(null);
     setBusy(true);
     try {
+      const [{ splitPdfBytes }, { renderSinglePdfPageDataUrl }] = await Promise.all([
+        import('../utils/pdfEngine'),
+        import('../utils/pdfRenderer'),
+      ]);
       const results = await splitPdfBytes(selectedDoc.pdfBytes, splitMode, splitRange);
       const baseTitle = selectedDoc.title.replace(/\.pdf$/i, '');
       const createdDocs: DocRecord[] = [];
@@ -267,6 +279,10 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
 
   const runCompress = async () => {
     if (!selectedDoc) return;
+    if (selectedDoc.isLocked) {
+      setErrorMsg(lockedNotice);
+      return;
+    }
     setErrorMsg(null);
     setCompressProgress(null);
     setBusy(true);
@@ -274,13 +290,23 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
       const before = selectedDoc.sizeBytes;
       const baseTitle = `${selectedDoc.title.replace(/\.pdf$/i, '')} (Compressed)`;
 
+      const [
+        { buildPdfFromImages, compressPdfToTargetSize, qualityToJpegScale },
+        { renderPdfPagesToDataUrls, renderSinglePdfPageDataUrl },
+        { processImageBatch },
+      ] = await Promise.all([
+        import('../utils/pdfEngine'),
+        import('../utils/pdfRenderer'),
+        import('../utils/imageFilters'),
+      ]);
+
       if (compressMode === 'target') {
         const clampedMb = Math.max(0.15, Math.min(25, Number.isFinite(targetSizeMb) ? targetSizeMb : 1));
         const targetBytes = Math.round(clampedMb * 1024 * 1024);
 
         const rendered = await renderPdfPagesToDataUrls(selectedDoc.pdfBytes, {
           targetWidth: 1600,
-          jpegQuality: 0.94,
+          jpegQuality: 0.82,
           maxPagesToRender: 60,
         });
         const sourceImages =
@@ -381,11 +407,16 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
 
   const runReorderSave = async () => {
     if (!selectedDoc) return;
+    if (selectedDoc.isLocked) {
+      setErrorMsg(lockedNotice);
+      return;
+    }
     setErrorMsg(null);
     setBusy(true);
     try {
+      const { reorderAndDeletePdfBytes } = await import('../utils/pdfEngine');
       const rebuilt = await reorderAndDeletePdfBytes(selectedDoc.pdfBytes, pageOrder);
-      const nextThumbs = pageOrder.map((idx) => selectedDoc.pageThumbnails[idx]);
+      const nextThumbs = pageOrder.map((idx) => selectedDoc.pageThumbnails[idx] ?? '');
       const updated: DocRecord = {
         ...selectedDoc,
         updatedAt: Date.now(),
@@ -407,29 +438,35 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
   const runLockToggle = async () => {
     if (!selectedDoc) return;
     setErrorMsg(null);
-    if (!selectedDoc.isLocked) {
-      if (pwInput.length < 4) {
-        setErrorMsg(lang === 'bn' ? 'কমপক্ষে ৪ অক্ষরের পাসওয়ার্ড দাও।' : 'Use at least 4 characters.');
-        return;
+    try {
+      if (!selectedDoc.isLocked) {
+        if (pwInput.length < 4) {
+          setErrorMsg(lang === 'bn' ? 'কমপক্ষে ৪ অক্ষরের পাসওয়ার্ড দাও।' : 'Use at least 4 characters.');
+          return;
+        }
+        if (pwInput !== pwConfirm) {
+          setErrorMsg(lang === 'bn' ? 'পাসওয়ার্ড দুটি মেলেনি।' : 'Passwords do not match.');
+          return;
+        }
+        const { hashPassword } = await import('../utils/pdfEngine');
+        const passwordHash = await hashPassword(pwInput);
+        onUpdateDoc({ ...selectedDoc, isLocked: true, passwordHash, updatedAt: Date.now() });
+        setPwInput('');
+        setPwConfirm('');
+        onShowToast(lang === 'bn' ? 'PDF লক করা হয়েছে!' : 'PDF password-locked!');
+      } else {
+        const { verifyPassword } = await import('../utils/pdfEngine');
+        const valid = await verifyPassword(pwInput, selectedDoc.passwordHash);
+        if (!valid) {
+          setErrorMsg(lang === 'bn' ? 'ভুল পাসওয়ার্ড!' : 'Incorrect password.');
+          return;
+        }
+        onUpdateDoc({ ...selectedDoc, isLocked: false, passwordHash: undefined, updatedAt: Date.now() });
+        setPwInput('');
+        onShowToast(lang === 'bn' ? 'PDF আনলক করা হয়েছে!' : 'PDF unlocked!');
       }
-      if (pwInput !== pwConfirm) {
-        setErrorMsg(lang === 'bn' ? 'পাসওয়ার্ড দুটি মেলেনি।' : 'Passwords do not match.');
-        return;
-      }
-      const passwordHash = await hashPassword(pwInput);
-      onUpdateDoc({ ...selectedDoc, isLocked: true, passwordHash, updatedAt: Date.now() });
-      setPwInput('');
-      setPwConfirm('');
-      onShowToast(lang === 'bn' ? 'PDF লক করা হয়েছে!' : 'PDF password-locked!');
-    } else {
-      const valid = await verifyPassword(pwInput, selectedDoc.passwordHash);
-      if (!valid) {
-        setErrorMsg(lang === 'bn' ? 'ভুল পাসওয়ার্ড!' : 'Incorrect password.');
-        return;
-      }
-      onUpdateDoc({ ...selectedDoc, isLocked: false, passwordHash: undefined, updatedAt: Date.now() });
-      setPwInput('');
-      onShowToast(lang === 'bn' ? 'PDF আনলক করা হয়েছে!' : 'PDF unlocked!');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not update PDF lock.');
     }
   };
 
@@ -463,7 +500,10 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
             accept="application/pdf"
             multiple
             className="hidden"
-            onChange={(e) => handleImportExternalPdf(e.target.files)}
+            onChange={(e) => {
+              void handleImportExternalPdf(e.target.files);
+              e.target.value = '';
+            }}
           />
         </label>
       </div>
@@ -557,7 +597,10 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                   accept="application/pdf"
                   multiple
                   className="hidden"
-                  onChange={(e) => handleImportExternalPdf(e.target.files)}
+                  onChange={(e) => {
+                    void handleImportExternalPdf(e.target.files);
+                    e.target.value = '';
+                  }}
                 />
               </label>
             </div>
@@ -611,82 +654,131 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
         )}
 
         {/* MERGE TOOL */}
-        {activeTool === 'merge' && docs.length > 0 && (
-          <div className="space-y-5">
-            <h2 className="text-lg font-semibold tracking-[-0.02em]">
-              {t.toolMergeTitle} · {t.toolMergeSub}
-            </h2>
-            <div className="space-y-2">
-              {docs.map((doc) => {
-                const checked = mergeIds.includes(doc.id);
-                return (
-                  <label
-                    key={doc.id}
-                    className="kagoj-bx rounded-xl p-3.5 flex items-center justify-between gap-3 cursor-pointer"
-                    style={{
-                      backgroundColor: checked ? tokens.accentSoft : tokens.cardAlt,
-                      borderColor: checked ? tokens.accentBorder : tokens.inkBorder,
-                    }}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          if (e.target.checked) setMergeIds((prev) => [...prev, doc.id]);
-                          else setMergeIds((prev) => prev.filter((id) => id !== doc.id));
-                        }}
-                        className="w-4 h-4 rounded accent-emerald-600"
-                      />
-                      <span className="font-medium text-sm truncate">{doc.title}</span>
-                    </div>
-                    <span className="text-xs tabular-nums shrink-0" style={{ color: tokens.muted }}>
-                      {formatPages(doc.pageCount, lang)}
-                    </span>
-                  </label>
-                );
-              })}
+        {activeTool === 'merge' && docs.length > 0 && (() => {
+          const validMergeCount = mergeIds.filter((id) =>
+            docs.some((d) => d.id === id && !d.isLocked)
+          ).length;
+          return (
+            <div className="space-y-5">
+              <h2 className="text-lg font-semibold tracking-[-0.02em]">
+                {t.toolMergeTitle} · {t.toolMergeSub}
+              </h2>
+              <div className="space-y-2">
+                {docs.map((doc) => {
+                  const checked = !doc.isLocked && mergeIds.includes(doc.id);
+                  return (
+                    <label
+                      key={doc.id}
+                      className={`kagoj-bx rounded-xl p-3.5 flex items-center justify-between gap-3 ${
+                        doc.isLocked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                      }`}
+                      style={{
+                        backgroundColor: checked ? tokens.accentSoft : tokens.cardAlt,
+                        borderColor: checked ? tokens.accentBorder : tokens.inkBorder,
+                      }}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <input
+                          type="checkbox"
+                          disabled={doc.isLocked}
+                          checked={checked}
+                          onChange={(e) => {
+                            if (doc.isLocked) return;
+                            if (e.target.checked) setMergeIds((prev) => [...prev, doc.id]);
+                            else setMergeIds((prev) => prev.filter((id) => id !== doc.id));
+                          }}
+                          className="w-4 h-4 rounded accent-emerald-600"
+                        />
+                        <span className="font-medium text-sm truncate">{doc.title}</span>
+                        {doc.isLocked && (
+                          <Lock size={13} strokeWidth={1.75} className="shrink-0" style={{ color: tokens.muted }} />
+                        )}
+                      </div>
+                      <span className="text-xs tabular-nums shrink-0" style={{ color: tokens.muted }}>
+                        {formatPages(doc.pageCount, lang)}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium" style={{ color: tokens.muted }}>
+                  {lang === 'bn' ? 'নতুন ফাইলের নাম' : 'Output File Name'}
+                </span>
+                <input
+                  type="text"
+                  value={mergeName}
+                  onChange={(e) => setMergeName(e.target.value)}
+                  className="kagoj-bx w-full h-11 px-3.5 rounded-xl text-sm"
+                  style={{ backgroundColor: tokens.cardAlt, color: tokens.text, borderColor: tokens.inkBorder }}
+                />
+              </label>
+
+              <button
+                type="button"
+                disabled={busy}
+                onClick={runMerge}
+                className="kagoj-bx kagoj-bx-press h-11 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
+                style={{
+                  backgroundColor: tokens.accent,
+                  color: tokens.accentText,
+                  borderColor: tokens.accent,
+                  boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
+                }}
+              >
+                <Layers size={16} strokeWidth={1.75} />
+                <span>
+                  {busy
+                    ? 'Merging...'
+                    : lang === 'bn'
+                    ? `মার্জ করো (${validMergeCount} টি)`
+                    : `Merge ${validMergeCount} PDFs`}
+                </span>
+              </button>
             </div>
+          );
+        })()}
 
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium" style={{ color: tokens.muted }}>
-                {lang === 'bn' ? 'নতুন ফাইলের নাম' : 'Output File Name'}
-              </span>
-              <input
-                type="text"
-                value={mergeName}
-                onChange={(e) => setMergeName(e.target.value)}
-                className="kagoj-bx w-full h-11 px-3.5 rounded-xl text-sm"
-                style={{ backgroundColor: tokens.cardAlt, color: tokens.text, borderColor: tokens.inkBorder }}
-              />
-            </label>
-
-            <button
-              type="button"
-              disabled={busy}
-              onClick={runMerge}
-              className="kagoj-bx kagoj-bx-press h-11 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
-              style={{
-                backgroundColor: tokens.accent,
-                color: tokens.accentText,
-                borderColor: tokens.accent,
-                boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
-              }}
+        {/* LOCKED GUARD FOR SPLIT / COMPRESS / REORDER */}
+        {(activeTool === 'split' || activeTool === 'compress' || activeTool === 'reorder') &&
+          selectedDoc?.isLocked && (
+            <div
+              className="kagoj-bx rounded-xl p-5 flex flex-wrap items-center justify-between gap-4"
+              style={{ backgroundColor: tokens.cardAlt, borderColor: tokens.inkBorder }}
             >
-              <Layers size={16} strokeWidth={1.75} />
-              <span>
-                {busy
-                  ? 'Merging...'
-                  : lang === 'bn'
-                  ? `মার্জ করো (${mergeIds.length} টি)`
-                  : `Merge ${mergeIds.length} PDFs`}
-              </span>
-            </button>
-          </div>
-        )}
+              <div className="flex items-center gap-3 min-w-0">
+                <span
+                  className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: tokens.iconBg, color: tokens.accent }}
+                >
+                  <Lock size={18} strokeWidth={1.75} />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold truncate">{selectedDoc.title}</p>
+                  <p className="text-xs" style={{ color: tokens.muted }}>
+                    {lockedNotice}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelectTool('lock')}
+                className="kagoj-bx kagoj-bx-press h-10 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                style={{
+                  backgroundColor: tokens.accent,
+                  color: tokens.accentText,
+                  borderColor: tokens.accent,
+                }}
+              >
+                <Unlock size={14} strokeWidth={1.75} />
+                <span>{lang === 'bn' ? 'এখনই আনলক করো' : 'Unlock PDF'}</span>
+              </button>
+            </div>
+          )}
 
         {/* SPLIT TOOL */}
-        {activeTool === 'split' && selectedDoc && (
+        {activeTool === 'split' && selectedDoc && !selectedDoc.isLocked && (
           <div className="space-y-5">
             <h2 className="text-lg font-semibold tracking-[-0.02em]">
               {t.toolSplitTitle} · {t.toolSplitSub}
@@ -755,7 +847,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
         )}
 
         {/* COMPRESS TOOL */}
-        {activeTool === 'compress' && selectedDoc && (
+        {activeTool === 'compress' && selectedDoc && !selectedDoc.isLocked && (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg font-semibold tracking-[-0.02em]">
@@ -809,7 +901,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                         key={opt.mb}
                         type="button"
                         onClick={() => setTargetSizeMb(opt.mb)}
-                        className="kagoj-bx py-3 px-2 rounded-xl text-center cursor-pointer transition-all"
+                        className="kagoj-bx apple-tactile py-3 px-2 rounded-xl text-center cursor-pointer"
                         style={{
                           backgroundColor: active ? tokens.accentSoft : tokens.cardAlt,
                           color: active ? tokens.accent : tokens.text,
@@ -942,10 +1034,10 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                   style={{ backgroundColor: tokens.card, borderColor: tokens.inkBorder }}
                 >
                   <div
-                    className="h-full rounded-full"
+                    className="h-full w-full origin-left rounded-full"
                     style={{
                       backgroundColor: tokens.accent,
-                      width: `${Math.max(10, Math.min(100, 100 - compressResult.savedPct))}%`,
+                      transform: `scaleX(${Math.max(0.1, Math.min(1, (100 - compressResult.savedPct) / 100))})`,
                     }}
                   />
                 </div>
@@ -1004,7 +1096,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
         )}
 
         {/* REORDER / DELETE PAGES TOOL */}
-        {activeTool === 'reorder' && selectedDoc && (
+        {activeTool === 'reorder' && selectedDoc && !selectedDoc.isLocked && (
           <div className="space-y-5">
             <h2 className="text-lg font-semibold tracking-[-0.02em]">
               {t.toolReorderTitle} · {t.toolReorderSub}
@@ -1017,15 +1109,19 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                   style={{ backgroundColor: tokens.cardAlt, borderColor: tokens.inkBorder }}
                 >
                   <div
-                    className="h-28 rounded-lg overflow-hidden border bg-white"
+                    className="h-28 rounded-lg overflow-hidden border bg-white flex items-center justify-center"
                     style={{ borderColor: tokens.inkBorder }}
                   >
-                    {selectedDoc.pageThumbnails[origIdx] && (
+                    {selectedDoc.pageThumbnails[origIdx] ? (
                       <img
                         src={selectedDoc.pageThumbnails[origIdx]}
                         alt={`Page ${origIdx + 1}`}
                         className="w-full h-full object-cover"
                       />
+                    ) : (
+                      <span className="text-xs font-semibold tabular-nums text-neutral-500">
+                        p.{origIdx + 1}
+                      </span>
                     )}
                   </div>
                   <div className="flex items-center justify-between">
@@ -1185,20 +1281,24 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
       </div>
 
       {coverModalOpen && (
-        <CoverPageBuilderModal
-          tokens={tokens}
-          liteMode={liteMode}
-          lang={lang}
-          docs={docs}
-          initialTargetDocId={selectedDoc?.id}
-          onClose={() => setCoverModalOpen(false)}
-          onCreateDoc={(newDoc) => {
-            onAddDoc(newDoc);
-            setCoverModalOpen(false);
-            onShowToast(t.toastReady);
-            onOpenViewer(newDoc);
-          }}
-        />
+        <ErrorBoundary lang={lang}>
+          <Suspense fallback={null}>
+            <CoverPageBuilderModal
+              tokens={tokens}
+              liteMode={liteMode}
+              lang={lang}
+              docs={docs}
+              initialTargetDocId={selectedDoc?.id}
+              onClose={() => setCoverModalOpen(false)}
+              onCreateDoc={(newDoc) => {
+                onAddDoc(newDoc);
+                setCoverModalOpen(false);
+                onShowToast(t.toastReady);
+                onOpenViewer(newDoc);
+              }}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
     </div>
   );

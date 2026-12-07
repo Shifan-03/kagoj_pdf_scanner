@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Camera,
   Check,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { DocRecord, Lang, ToolType } from '../types/kagoj';
 import { triggerHaptic } from '../utils/haptics';
+import { GlassSpotlightCard } from './GlassSpotlightCard';
 import {
   COPY,
   formatBytes,
@@ -91,13 +93,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
       window.removeEventListener('keydown', onKey);
     };
   }, [openMenuId]);
-
-  const handleSpotlightMove = (e: React.MouseEvent<HTMLElement>) => {
-    if (liteMode) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    e.currentTarget.style.setProperty('--spot-x', `${e.clientX - rect.left}px`);
-    e.currentTarget.style.setProperty('--spot-y', `${e.clientY - rect.top}px`);
-  };
 
   const commitRename = (id: string) => {
     const clean = renameDraft.trim();
@@ -245,9 +240,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         {/* Right / Mobile Compact Showcase: Live Before/After Document Preview Stage */}
         <div className="md:col-span-5">
-          <div
-            onMouseMove={handleSpotlightMove}
-            className={`w-full text-left kagoj-bx kagoj-ceramic-hover apple-spotlight-card rounded-2xl p-3.5 sm:p-5 relative overflow-x-clip ${
+          <GlassSpotlightCard
+            liteMode={liteMode}
+            className={`w-full text-left kagoj-bx kagoj-ceramic-hover rounded-2xl p-3.5 sm:p-5 relative ${
               liteMode ? '' : 'backdrop-blur-2xl'
             }`}
             style={{
@@ -260,9 +255,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
             {/* Soft Studio Backlight */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -top-12 -right-12 w-44 h-44 rounded-full blur-2xl opacity-35"
-              style={{ backgroundColor: tokens.accentSoft }}
-            />
+              className="pointer-events-none absolute inset-0 rounded-2xl overflow-hidden"
+            >
+              <div
+                className="absolute -top-12 -right-12 w-44 h-44 rounded-full blur-2xl opacity-35"
+                style={{ backgroundColor: tokens.accentSoft }}
+              />
+            </div>
 
             {/* Top Interactive Before / After Comparison Switch */}
             <div className="mb-3 flex items-center justify-between gap-2 relative z-10">
@@ -281,7 +280,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     triggerHaptic(10);
                     setHeroPreviewMode('before');
                   }}
-                  className="active:scale-[0.96] transition-all duration-150 px-2.5 py-1 rounded-lg text-[11px] font-medium leading-[1.6] cursor-pointer whitespace-nowrap"
+                  className="active:scale-[0.96] transition-transform duration-150 px-2.5 py-1 rounded-lg text-[11px] font-medium leading-[1.6] cursor-pointer whitespace-nowrap"
                   style={{
                     backgroundColor: heroPreviewMode === 'before' ? tokens.cardSolid : 'transparent',
                     color: heroPreviewMode === 'before' ? tokens.text : tokens.muted,
@@ -295,7 +294,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     triggerHaptic(10);
                     setHeroPreviewMode('after');
                   }}
-                  className="active:scale-[0.96] transition-all duration-150 px-2.5 py-1 rounded-lg text-[11px] font-semibold leading-[1.6] cursor-pointer whitespace-nowrap"
+                  className="active:scale-[0.96] transition-transform duration-150 px-2.5 py-1 rounded-lg text-[11px] font-semibold leading-[1.6] cursor-pointer whitespace-nowrap"
                   style={{
                     backgroundColor: heroPreviewMode === 'after' ? tokens.accentSoft : 'transparent',
                     color: heroPreviewMode === 'after' ? tokens.accent : tokens.muted,
@@ -315,7 +314,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 onOpenCameraScan();
               }}
               aria-label={t.scanNow}
-              className="w-full text-left block relative mx-auto rounded-xl p-3 sm:p-4 border overflow-hidden cursor-pointer active:scale-[0.98] transition-all duration-200"
+              className="w-full text-left block relative mx-auto rounded-xl p-3 sm:p-4 border overflow-hidden cursor-pointer active:scale-[0.98] transition-transform duration-200"
               style={{
                 backgroundColor: heroPreviewMode === 'before' ? '#ECE5D5' : '#FFFFFF',
                 borderColor:
@@ -466,7 +465,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <span>Magic Pro · 300 DPI</span>
               </span>
             </div>
-          </div>
+          </GlassSpotlightCard>
         </div>
       </section>
 
@@ -517,17 +516,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           {quickActions.map(({ id, title, sub, Icon, onClick }) => (
-            <button
+            <GlassSpotlightCard
+              as="button"
               key={id}
               type="button"
+              liteMode={liteMode}
               onClick={() => {
                 triggerHaptic(10);
                 onClick();
               }}
-              onMouseMove={handleSpotlightMove}
-              className={`kagoj-bx kagoj-ceramic-hover apple-tactile active:scale-[0.96] transition-transform duration-150 apple-spotlight-card min-h-[72px] rounded-2xl p-3.5 sm:p-5 flex items-center gap-3 sm:gap-3.5 text-left cursor-pointer ${
-                liteMode ? '' : 'backdrop-blur-2xl'
-              }`}
+              className="kagoj-bx kagoj-ceramic-hover apple-tactile active:scale-[0.96] transition-transform duration-150 min-h-[72px] rounded-2xl p-3.5 sm:p-5 flex items-center gap-3 sm:gap-3.5 text-left cursor-pointer"
               style={{
                 backgroundColor: tokens.card,
                 color: tokens.text,
@@ -559,7 +557,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {sub}
                 </span>
               </span>
-            </button>
+            </GlassSpotlightCard>
           ))}
         </div>
 
@@ -602,11 +600,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
 
         {recentDocs.length === 0 ? (
-          <div
-            onMouseMove={handleSpotlightMove}
-            className={`kagoj-bx kagoj-ceramic-hover apple-spotlight-card rounded-2xl px-6 py-10 sm:py-12 text-center space-y-5 ${
-              liteMode ? '' : 'backdrop-blur-2xl'
-            }`}
+          <GlassSpotlightCard
+            liteMode={liteMode}
+            className="kagoj-bx kagoj-ceramic-hover rounded-2xl px-6 py-10 sm:py-12 text-center space-y-5"
             style={{
               backgroundColor: tokens.card,
               borderColor: tokens.inkBorder,
@@ -680,7 +676,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <span>{t.emptyActionImport}</span>
               </button>
             </div>
-          </div>
+          </GlassSpotlightCard>
         ) : (
           <div className="space-y-3">
             {recentDocs.map((doc) => {
@@ -688,11 +684,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
               const isRenaming = renamingId === doc.id;
 
               return (
-                <div
+                <GlassSpotlightCard
                   key={doc.id}
-                  onMouseMove={handleSpotlightMove}
-                  className={`kagoj-bx kagoj-ceramic-hover apple-tactile apple-spotlight-card relative rounded-2xl p-3.5 sm:p-4 flex items-center gap-3.5 ${
-                    liteMode ? '' : 'backdrop-blur-2xl'
+                  liteMode={liteMode}
+                  className={`kagoj-bx kagoj-ceramic-hover apple-tactile relative rounded-2xl p-3.5 sm:p-4 flex items-center gap-3.5 ${
+                    menuOpen ? 'z-30' : 'kagoj-list-item'
                   }`}
                   style={{
                     backgroundColor: tokens.card,
@@ -761,7 +757,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           style={{ backgroundColor: tokens.accent, color: tokens.accentText }}
                         >
                           <Check size={13} strokeWidth={2} />
-                          <span>{t.actionDownload}</span>
+                          <span>{lang === 'bn' ? 'ঠিক আছে' : 'Done'}</span>
                         </button>
                       </form>
                     ) : (
@@ -956,11 +952,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             </button>
                           </div>
 
-                          {/* Mobile (< 640px) Native Glassmorphic Bottom Sheet */}
-                          <div
-                            className="sm:hidden fixed inset-0 z-50 flex items-end bg-black/55 backdrop-blur-sm"
-                            onClick={() => setOpenMenuId(null)}
-                          >
+                          {/* Mobile (< 640px) Native Glassmorphic Bottom Sheet (Portaled to escape card blur/transform) */}
+                          {typeof document !== 'undefined' &&
+                            createPortal(
+                              <div
+                                className="sm:hidden fixed inset-0 z-50 flex items-end bg-black/55 backdrop-blur-sm"
+                                onClick={() => setOpenMenuId(null)}
+                              >
                             <div
                               role="menu"
                               onClick={(e) => e.stopPropagation()}
@@ -1077,12 +1075,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                                 <span>{t.actionDelete}</span>
                               </button>
                             </div>
-                          </div>
+                          </div>,
+                              document.body
+                            )}
                         </>
                       )}
                     </div>
                   </div>
-                </div>
+                </GlassSpotlightCard>
               );
             })}
           </div>

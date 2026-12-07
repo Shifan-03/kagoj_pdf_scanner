@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Camera,
   Check,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import type { DocRecord, Lang, SortMode } from '../types/kagoj';
 import { triggerHaptic } from '../utils/haptics';
+import { GlassSpotlightCard } from './GlassSpotlightCard';
 import {
   COPY,
   formatBytes,
@@ -91,13 +93,6 @@ export const FilesView: React.FC<FilesViewProps> = ({
       if (sortBy === 'largest') return b.sizeBytes - a.sizeBytes;
       return a.title.localeCompare(b.title);
     });
-
-  const handleSpotlightMove = (e: React.MouseEvent<HTMLElement>) => {
-    if (liteMode) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    e.currentTarget.style.setProperty('--spot-x', `${e.clientX - rect.left}px`);
-    e.currentTarget.style.setProperty('--spot-y', `${e.clientY - rect.top}px`);
-  };
 
   const commitRename = (id: string) => {
     const clean = renameDraft.trim();
@@ -236,17 +231,19 @@ export const FilesView: React.FC<FilesViewProps> = ({
             </button>
           </div>
 
-          {/* Mobile Native-Style Glassmorphic Bottom Sheet */}
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={doc.title}
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpenMenuId(null);
-            }}
-            className="sm:hidden fixed inset-0 z-50 flex items-end bg-black/50 backdrop-blur-sm"
-          >
+          {/* Mobile Native-Style Glassmorphic Bottom Sheet (Portaled to escape card blur/transform) */}
+          {typeof document !== 'undefined' &&
+            createPortal(
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label={doc.title}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setOpenMenuId(null);
+                }}
+                className="sm:hidden fixed inset-0 z-50 flex items-end bg-black/50 backdrop-blur-sm"
+              >
             <div
               onClick={(e) => e.stopPropagation()}
               className={`kagoj-bx kagoj-sheet-enter w-full rounded-t-3xl border-t p-4 space-y-2 ${
@@ -372,7 +369,9 @@ export const FilesView: React.FC<FilesViewProps> = ({
                 </button>
               </div>
             </div>
-          </div>
+          </div>,
+              document.body
+            )}
         </>
       )}
     </div>
@@ -398,9 +397,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
             <button
               type="button"
               onClick={() => setViewMode((v) => (v === 'list' ? 'grid' : 'list'))}
-              className={`kagoj-bx apple-tactile px-3 py-1.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-medium leading-[1.6] cursor-pointer whitespace-nowrap ${
-                liteMode ? '' : 'backdrop-blur-2xl'
-              }`}
+              className="kagoj-bx apple-tactile px-3 py-1.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-medium leading-[1.6] cursor-pointer whitespace-nowrap"
               style={{
                 backgroundColor: tokens.card,
                 color: tokens.text,
@@ -429,9 +426,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
               aria-label="Sort documents"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortMode)}
-              className={`kagoj-bx px-3 py-1.5 rounded-xl text-xs font-medium leading-[1.6] cursor-pointer ${
-                liteMode ? '' : 'backdrop-blur-2xl'
-              }`}
+              className="kagoj-bx px-3 py-1.5 rounded-xl text-xs font-medium leading-[1.6] cursor-pointer"
               style={{
                 backgroundColor: tokens.cardSolid,
                 color: tokens.text,
@@ -479,9 +474,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t.searchPlaceholder}
-            className={`kagoj-bx w-full py-2.5 pl-10 pr-4 rounded-xl text-sm leading-[1.6] ${
-              liteMode ? '' : 'backdrop-blur-2xl'
-            }`}
+            className="kagoj-bx w-full py-2.5 pl-10 pr-4 rounded-xl text-sm leading-[1.6]"
             style={{
               backgroundColor: tokens.card,
               color: tokens.text,
@@ -494,11 +487,9 @@ export const FilesView: React.FC<FilesViewProps> = ({
       )}
 
       {docs.length === 0 ? (
-        <div
-          onMouseMove={handleSpotlightMove}
-          className={`kagoj-bx kagoj-ceramic-hover apple-spotlight-card rounded-2xl px-6 py-12 sm:py-14 text-center space-y-5 ${
-            liteMode ? '' : 'backdrop-blur-2xl'
-          }`}
+        <GlassSpotlightCard
+          liteMode={liteMode}
+          className="kagoj-bx kagoj-ceramic-hover rounded-2xl px-6 py-12 sm:py-14 text-center space-y-5"
           style={{
             backgroundColor: tokens.card,
             borderColor: tokens.inkBorder,
@@ -572,13 +563,11 @@ export const FilesView: React.FC<FilesViewProps> = ({
               </button>
             )}
           </div>
-        </div>
+        </GlassSpotlightCard>
       ) : filtered.length === 0 ? (
-        <div
-          onMouseMove={handleSpotlightMove}
-          className={`kagoj-bx kagoj-ceramic-hover apple-spotlight-card rounded-2xl px-6 py-10 text-center space-y-4 ${
-            liteMode ? '' : 'backdrop-blur-2xl'
-          }`}
+        <GlassSpotlightCard
+          liteMode={liteMode}
+          className="kagoj-bx kagoj-ceramic-hover rounded-2xl px-6 py-10 text-center space-y-4"
           style={{
             backgroundColor: tokens.card,
             borderColor: tokens.inkBorder,
@@ -627,15 +616,15 @@ export const FilesView: React.FC<FilesViewProps> = ({
           >
             {t.clearSearch}
           </button>
-        </div>
+        </GlassSpotlightCard>
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {filtered.map((doc) => (
-            <div
+            <GlassSpotlightCard
               key={doc.id}
-              onMouseMove={handleSpotlightMove}
-              className={`kagoj-bx kagoj-ceramic-hover apple-tactile apple-spotlight-card rounded-2xl p-4 flex flex-col justify-between gap-3.5 ${
-                liteMode ? '' : 'backdrop-blur-2xl'
+              liteMode={liteMode}
+              className={`kagoj-bx kagoj-ceramic-hover apple-tactile rounded-2xl p-4 flex flex-col justify-between gap-3.5 ${
+                openMenuId === doc.id ? 'z-30' : 'kagoj-grid-item'
               }`}
               style={{
                 backgroundColor: tokens.card,
@@ -681,9 +670,39 @@ export const FilesView: React.FC<FilesViewProps> = ({
               </button>
 
               <div className="min-w-0 overflow-x-clip">
-                <p className="text-sm font-semibold leading-[1.6] py-0.5 tracking-[-0.01em] break-words">
-                  {doc.title}
-                </p>
+                {renamingId === doc.id ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      commitRename(doc.id);
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') setRenamingId(null);
+                      }}
+                      autoFocus
+                      className="py-1 px-2.5 rounded-lg border text-xs font-medium leading-[1.6] flex-1 min-w-0 bg-transparent"
+                      style={{ borderColor: tokens.inkBorder, color: tokens.text }}
+                    />
+                    <button
+                      type="submit"
+                      className="apple-tactile py-1 px-2.5 rounded-lg text-xs font-semibold leading-[1.6] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      style={{ backgroundColor: tokens.accent, color: tokens.accentText }}
+                    >
+                      <Check size={12} strokeWidth={2} />
+                      <span>{lang === 'bn' ? 'ঠিক আছে' : 'Done'}</span>
+                    </button>
+                  </form>
+                ) : (
+                  <p className="text-sm font-semibold leading-[1.6] py-0.5 tracking-[-0.01em] break-words">
+                    {doc.title}
+                  </p>
+                )}
                 <p className="text-xs mt-0.5 leading-[1.6] py-0.5 tabular-nums break-words" style={{ color: tokens.muted }}>
                   {formatPages(doc.pageCount, lang)} · {formatBytes(doc.sizeBytes, lang)}
                 </p>
@@ -732,17 +751,17 @@ export const FilesView: React.FC<FilesViewProps> = ({
                   {renderQuickMenu(doc)}
                 </div>
               </div>
-            </div>
+            </GlassSpotlightCard>
           ))}
         </div>
       ) : (
         <div className="space-y-3">
           {filtered.map((doc) => (
-            <div
+            <GlassSpotlightCard
               key={doc.id}
-              onMouseMove={handleSpotlightMove}
-              className={`kagoj-bx kagoj-ceramic-hover apple-tactile apple-spotlight-card rounded-2xl p-3.5 sm:p-4 flex items-center gap-3.5 ${
-                liteMode ? '' : 'backdrop-blur-2xl'
+              liteMode={liteMode}
+              className={`kagoj-bx kagoj-ceramic-hover apple-tactile rounded-2xl p-3.5 sm:p-4 flex items-center gap-3.5 ${
+                openMenuId === doc.id ? 'z-30' : 'kagoj-list-item'
               }`}
               style={{
                 backgroundColor: tokens.card,
@@ -795,7 +814,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                       style={{ backgroundColor: tokens.accent, color: tokens.accentText }}
                     >
                       <Check size={13} strokeWidth={2} />
-                      <span>{t.actionDownload}</span>
+                      <span>{lang === 'bn' ? 'ঠিক আছে' : 'Done'}</span>
                     </button>
                   </form>
                 ) : (
@@ -867,7 +886,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                 </button>
                 {renderQuickMenu(doc)}
               </div>
-            </div>
+            </GlassSpotlightCard>
           ))}
         </div>
       )}

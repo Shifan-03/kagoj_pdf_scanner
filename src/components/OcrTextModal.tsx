@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Copy,
@@ -11,13 +11,6 @@ import {
 } from 'lucide-react';
 import type { DocRecord, Lang, OcrLangMode, OcrPageResult } from '../types/kagoj';
 import { triggerHaptic } from '../utils/haptics';
-import {
-  extractOcrAndTextFromDoc,
-  getOcrOfflineCacheStatus,
-  runBilingualTesseractOcr,
-} from '../utils/ocrExtractor';
-import { buildPdfFromImages } from '../utils/pdfEngine';
-import { renderPdfPagesToDataUrls } from '../utils/pdfRenderer';
 import { COPY, type ThemeTokens } from '../utils/themeTokens';
 
 interface OcrTextModalProps {
@@ -56,62 +49,110 @@ export const OcrTextModal: React.FC<OcrTextModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [embeddingPdf, setEmbeddingPdf] = useState(false);
   const [embeddedDone, setEmbeddedDone] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [cacheStatus, setCacheStatus] = useState({ engCached: false, benCached: false });
 
+  const docRef = useRef(doc);
+  docRef.current = doc;
+  const imageDataUrlsRef = useRef(imageDataUrls);
+  imageDataUrlsRef.current = imageDataUrls;
+  const resolvedPageImagesRef = useRef<string[]>([]);
+  const initializedTargetRef = useRef<string | null>(null);
+  const runIdRef = useRef(0);
+
   const refreshCacheStatus = useCallback(() => {
-    getOcrOfflineCacheStatus().then(setCacheStatus).catch(() => undefined);
+    import('../utils/ocrExtractor')
+      .then((m) => m.getOcrOfflineCacheStatus())
+      .then(setCacheStatus)
+      .catch(() => undefined);
   }, []);
 
   const runExtraction = useCallback(
     async (selectedLang: OcrLangMode, forceTesseract = false) => {
+      const currentRunId = ++runIdRef.current;
+      const currentDoc = docRef.current;
+      const currentImages = imageDataUrlsRef.current;
+
       setRunning(true);
+      setErrorMsg(null);
       setCopied(false);
       setEmbeddedDone(false);
       setProgressInfo(null);
 
       try {
-        if (doc) {
-          let images = doc.pageThumbnails.filter(Boolean);
-          if (images.length === 0) {
-            const rendered = await renderPdfPagesToDataUrls(doc.pdfBytes, {
+        if (currentDoc) {
+          const allSlotsPresent =
+            currentDoc.pageThumbnails.length >= currentDoc.pageCount &&
+            currentDoc.pageThumbnails.every(Boolean);
+          let images = allSlotsPresent ? currentDoc.pageThumbnails : currentDoc.pageThumbnails.filter(Boolean);
+          if (!allSlotsPresent || images.length === 0) {
+            const { renderPdfPagesToDataUrls } = await import('../utils/pdfRenderer');
+            const rendered = await renderPdfPagesToDataUrls(currentDoc.pdfBytes, {
               targetWidth: 1400,
               maxPagesToRender: 20,
             });
-            images = rendered.pageThumbnails.filter(Boolean);
+            if (rendered.pageThumbnails.some(Boolean)) {
+              images = rendered.pageThumbnails.filter(Boolean);
+            }
           }
+          if (currentRunId !== runIdRef.current) return;
+          resolvedPageImagesRef.current = images;
 
-          const res = await extractOcrAndTextFromDoc(doc, {
+          const { extractOcrAndTextFromDoc } = await import('../utils/ocrExtractor');
+          const res = await extractOcrAndTextFromDoc(currentDoc, {
             forceTesseract,
             langMode: selectedLang,
             pageImages: images,
-            onProgress: (info) => setProgressInfo(info),
+            onProgress: (info) => {
+              if (currentRunId === runIdRef.current) setProgressInfo(info);
+            },
           });
+          if (currentRunId !== runIdRef.current) return;
           setOcrText(res.text);
           setOcrPages(res.ocrPages);
-        } else if (imageDataUrls && imageDataUrls.length > 0) {
-          const res = await runBilingualTesseractOcr(imageDataUrls, {
+        } else if (currentImages && currentImages.length > 0) {
+          resolvedPageImagesRef.current = currentImages;
+          const { runBilingualTesseractOcr } = await import('../utils/ocrExtractor');
+          const res = await runBilingualTesseractOcr(currentImages, {
             langMode: selectedLang,
-            onProgress: (info) => setProgressInfo(info),
+            onProgress: (info) => {
+              if (currentRunId === runIdRef.current) setProgressInfo(info);
+            },
           });
+          if (currentRunId !== runIdRef.current) return;
           setOcrText(res.text);
           setOcrPages(res.ocrPages);
         }
-      } catch {
+      } catch (err) {
+        if (currentRunId !== runIdRef.current) return;
         setOcrText('');
         setOcrPages([]);
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : lang === 'bn'
+            ? 'OCR চালানো যায়নি।'
+            : 'Could not extract text from this document.'
+        );
       } finally {
-        setRunning(false);
-        setProgressInfo(null);
-        refreshCacheStatus();
+        if (currentRunId === runIdRef.current) {
+          setRunning(false);
+          setProgressInfo(null);
+          refreshCacheStatus();
+        }
       }
     },
-    [doc, imageDataUrls, refreshCacheStatus]
+    [lang, refreshCacheStatus]
   );
+
+  const targetKey = doc ? `doc:${doc.id}` : imageDataUrls?.length ? `imgs:${imageDataUrls.length}` : 'none';
 
   useEffect(() => {
     refreshCacheStatus();
-    runExtraction('eng+ben', false);
-  }, [runExtraction, refreshCacheStatus]);
+    if (initializedTargetRef.current === targetKey) return;
+    initializedTargetRef.current = targetKey;
+    void runExtraction('eng+ben', false);
+  }, [targetKey, runExtraction, refreshCacheStatus]);
 
   const handleCopy = async () => {
     if (!ocrText.trim()) return;
@@ -138,20 +179,52 @@ export const OcrTextModal: React.FC<OcrTextModalProps> = ({
   };
 
   const handleMakeSearchable = async () => {
-    if (!doc || !onUpdateDoc || ocrPages.length === 0 || doc.pageThumbnails.length === 0) return;
+    if (!doc || !onUpdateDoc || ocrPages.length === 0) return;
+    setErrorMsg(null);
     setEmbeddingPdf(true);
     try {
-      const pdfBytes = await buildPdfFromImages(doc.pageThumbnails, {
+      let pageImages = doc.pageThumbnails.filter(Boolean);
+      if (pageImages.length < doc.pageCount) {
+        if (resolvedPageImagesRef.current.length >= doc.pageCount) {
+          pageImages = resolvedPageImagesRef.current;
+        } else {
+          const { renderPdfPagesToDataUrls } = await import('../utils/pdfRenderer');
+          const rendered = await renderPdfPagesToDataUrls(doc.pdfBytes, {
+            targetWidth: 1400,
+            maxPagesToRender: 60,
+          });
+          pageImages = rendered.pageThumbnails.filter(Boolean);
+        }
+      }
+      if (pageImages.length === 0) {
+        setErrorMsg(
+          lang === 'bn'
+            ? 'Searchable PDF বানাতে পেজ ইমেজ পাওয়া যায়নি।'
+            : 'No page images available to build a searchable PDF.'
+        );
+        return;
+      }
+      const { buildPdfFromImages } = await import('../utils/pdfEngine');
+      const pdfBytes = await buildPdfFromImages(pageImages, {
         title: doc.title.replace(/\.pdf$/i, ''),
         ocrPages,
       });
       onUpdateDoc({
         ...doc,
         pdfBytes,
+        pageThumbnails: doc.pageThumbnails.length >= pageImages.length ? doc.pageThumbnails : pageImages,
         sizeBytes: pdfBytes.byteLength,
         updatedAt: Date.now(),
       });
       setEmbeddedDone(true);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+          ? 'Searchable PDF তৈরি করা যায়নি।'
+          : 'Could not embed searchable text layer.'
+      );
     } finally {
       setEmbeddingPdf(false);
     }
@@ -316,9 +389,9 @@ export const OcrTextModal: React.FC<OcrTextModalProps> = ({
                 style={{ backgroundColor: tokens.iconBg }}
               >
                 <div
-                  className="h-full transition-all duration-150 rounded-full"
+                  className="h-full w-full origin-left transition-transform duration-150 rounded-full"
                   style={{
-                    width: `${Math.max(8, pct)}%`,
+                    transform: `scaleX(${Math.max(0.08, Math.min(1, pct / 100))})`,
                     backgroundColor: tokens.accent,
                   }}
                 />
@@ -411,6 +484,12 @@ export const OcrTextModal: React.FC<OcrTextModalProps> = ({
           >
             {t.ocrEmpty}
           </div>
+        )}
+
+        {errorMsg && (
+          <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">
+            {errorMsg}
+          </p>
         )}
       </div>
     </div>

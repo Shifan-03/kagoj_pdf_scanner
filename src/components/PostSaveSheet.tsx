@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -14,8 +14,6 @@ import {
 } from 'lucide-react';
 import type { DocRecord, Lang, OcrPageResult } from '../types/kagoj';
 import { triggerHaptic } from '../utils/haptics';
-import { extractOcrAndTextFromDoc } from '../utils/ocrExtractor';
-import { buildPdfFromImages } from '../utils/pdfEngine';
 import { COPY, formatBytes, formatPages, type ThemeTokens } from '../utils/themeTokens';
 
 interface PostSaveSheetProps {
@@ -52,38 +50,85 @@ export const PostSaveSheet: React.FC<PostSaveSheetProps> = ({
   const [copied, setCopied] = useState(false);
   const [embeddingPdf, setEmbeddingPdf] = useState(false);
   const [embeddedDone, setEmbeddedDone] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setOcrState('idle');
+    setOcrText('');
+    setOcrPages([]);
+    setCopied(false);
+    setEmbeddedDone(false);
+    setErrorMsg(null);
+  }, [doc.id]);
 
   const handleExtractOcr = async () => {
     setOcrState('loading');
     setCopied(false);
     setEmbeddedDone(false);
+    setErrorMsg(null);
     try {
+      const { extractOcrAndTextFromDoc } = await import('../utils/ocrExtractor');
       const res = await extractOcrAndTextFromDoc(doc);
       setOcrText(res.text);
       setOcrPages(res.ocrPages);
-    } catch {
+    } catch (err) {
       setOcrText('');
       setOcrPages([]);
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+          ? 'OCR টেক্সট পড়া যায়নি।'
+          : 'Could not extract OCR text.'
+      );
     } finally {
       setOcrState('done');
     }
   };
 
   const handleEmbedSearchablePdf = async () => {
-    if (!onUpdateDoc || ocrPages.length === 0 || doc.pageThumbnails.length === 0) return;
+    if (!onUpdateDoc || ocrPages.length === 0) return;
+    setErrorMsg(null);
     setEmbeddingPdf(true);
     try {
-      const pdfBytes = await buildPdfFromImages(doc.pageThumbnails, {
+      let pageImages = doc.pageThumbnails.filter(Boolean);
+      if (pageImages.length < doc.pageCount) {
+        const { renderPdfPagesToDataUrls } = await import('../utils/pdfRenderer');
+        const rendered = await renderPdfPagesToDataUrls(doc.pdfBytes, {
+          targetWidth: 1400,
+          maxPagesToRender: 60,
+        });
+        pageImages = rendered.pageThumbnails.filter(Boolean);
+      }
+      if (pageImages.length === 0) {
+        setErrorMsg(
+          lang === 'bn'
+            ? 'Searchable PDF বানাতে পেজ ইমেজ পাওয়া যায়নি।'
+            : 'No page images available to build a searchable PDF.'
+        );
+        return;
+      }
+      const { buildPdfFromImages } = await import('../utils/pdfEngine');
+      const pdfBytes = await buildPdfFromImages(pageImages, {
         title: doc.title.replace(/\.pdf$/i, ''),
         ocrPages,
       });
       onUpdateDoc({
         ...doc,
         pdfBytes,
+        pageThumbnails: doc.pageThumbnails.length >= pageImages.length ? doc.pageThumbnails : pageImages,
         sizeBytes: pdfBytes.byteLength,
         updatedAt: Date.now(),
       });
       setEmbeddedDone(true);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : lang === 'bn'
+          ? 'Searchable PDF তৈরি করা যায়নি।'
+          : 'Could not embed searchable text layer.'
+      );
     } finally {
       setEmbeddingPdf(false);
     }
@@ -444,6 +489,11 @@ export const PostSaveSheet: React.FC<PostSaveSheetProps> = ({
               >
                 {t.ocrEmpty}
               </div>
+            )}
+            {errorMsg && (
+              <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">
+                {errorMsg}
+              </p>
             )}
           </div>
         )}

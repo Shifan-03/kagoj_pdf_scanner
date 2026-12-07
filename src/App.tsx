@@ -1,23 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Check, Loader2, RotateCcw, X } from 'lucide-react';
-import { PDFDocument } from 'pdf-lib';
-import { FilesView } from './components/FilesView';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingDock } from './components/FloatingDock';
 import { HomeView } from './components/HomeView';
-import { OnboardingModal } from './components/OnboardingModal';
-import { PdfToolsView } from './components/PdfToolsView';
-import { PdfViewerModal } from './components/PdfViewerModal';
-import { PostSaveSheet } from './components/PostSaveSheet';
-import { ScanEditorModal, type EditorDrawer } from './components/ScanEditorModal';
-import { SettingsProfileView } from './components/SettingsProfileView';
-import { ShareSheetModal } from './components/ShareSheetModal';
+import type { EditorDrawer } from './components/ScanEditorModal';
 import { TopHeader } from './components/TopHeader';
 import type { AppSettings, AppTab, DocRecord, FilterMode, ToolType } from './types/kagoj';
-import {
-  buildFilteredTitle,
-  hydrateDocForEditor,
-  hydratePdfPagesForEditor,
-} from './utils/pdfProcessor';
+import { buildFilteredTitle } from './utils/pdfProcessorCore';
 import { sharePdfDocument, triggerPdfDownload } from './utils/shareHelper';
 import {
   loadDocumentsFromDb,
@@ -29,6 +18,31 @@ import {
 import { COPY, PALETTES } from './utils/themeTokens';
 import { useLiveCommunityCounter } from './utils/telemetryCounter';
 import { triggerHaptic } from './utils/haptics';
+
+const FilesView = lazy(() =>
+  import('./components/FilesView').then((m) => ({ default: m.FilesView }))
+);
+const PdfToolsView = lazy(() =>
+  import('./components/PdfToolsView').then((m) => ({ default: m.PdfToolsView }))
+);
+const SettingsProfileView = lazy(() =>
+  import('./components/SettingsProfileView').then((m) => ({ default: m.SettingsProfileView }))
+);
+const ScanEditorModal = lazy(() =>
+  import('./components/ScanEditorModal').then((m) => ({ default: m.ScanEditorModal }))
+);
+const PdfViewerModal = lazy(() =>
+  import('./components/PdfViewerModal').then((m) => ({ default: m.PdfViewerModal }))
+);
+const PostSaveSheet = lazy(() =>
+  import('./components/PostSaveSheet').then((m) => ({ default: m.PostSaveSheet }))
+);
+const ShareSheetModal = lazy(() =>
+  import('./components/ShareSheetModal').then((m) => ({ default: m.ShareSheetModal }))
+);
+const OnboardingModal = lazy(() =>
+  import('./components/OnboardingModal').then((m) => ({ default: m.OnboardingModal }))
+);
 
 const TIPS_STORAGE_KEY = 'kagoj_tips_dismissed_v1';
 
@@ -56,11 +70,18 @@ function loadTipsState(): TipsState {
 export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() => {
     const loaded = loadSettings();
+    let initialTheme: 'light' | 'dark' = 'dark';
+    try {
+      initialTheme = window.localStorage.getItem('kagoj_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      initialTheme = 'dark';
+    }
+    const darkMode = initialTheme !== 'light';
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
-      return { ...loaded, hasSeenOnboarding: true };
+      return { ...loaded, darkMode, hasSeenOnboarding: true };
     }
-    return loaded;
+    return { ...loaded, darkMode };
   });
 
   const [docs, setDocs] = useState<DocRecord[]>([]);
@@ -93,6 +114,8 @@ export default function App() {
     total: number;
   } | null>(null);
   const filterPrepAbortRef = useRef<AbortController | null>(null);
+  const settingsHydratedRef = useRef(false);
+  const userModifiedSettingsRef = useRef(false);
 
   const [postSaveDoc, setPostSaveDoc] = useState<DocRecord | null>(null);
   const [viewerDocId, setViewerDocId] = useState<string | null>(null);
@@ -106,8 +129,9 @@ export default function App() {
     undoDoc?: DocRecord;
   } | null>(null);
 
-  const tokens = PALETTES[settings.palette][settings.darkMode ? 'dark' : 'light'];
-  const t = COPY[settings.lang];
+  const paletteEntry = PALETTES[settings.palette] ?? PALETTES.kagojLime;
+  const tokens = paletteEntry[settings.darkMode ? 'dark' : 'light'];
+  const t = COPY[settings.lang] ?? COPY.en;
   const communityCounter = useLiveCommunityCounter();
 
   // Sync Tailwind .dark class, document lang attribute, and Android edge-to-edge <meta name="theme-color">
@@ -118,14 +142,16 @@ export default function App() {
     root.lang = settings.lang;
     root.style.colorScheme = settings.darkMode ? 'dark' : 'light';
 
-    const edgeColor = settings.darkMode ? '#090A0F' : '#E8ECF2';
+    const edgeColor = settings.darkMode ? '#090A0F' : '#E6EBF2';
     document.body.style.backgroundColor = edgeColor;
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', edgeColor);
     }
 
-    saveSettings(settings);
+    if (settingsHydratedRef.current) {
+      saveSettings(settings);
+    }
   }, [settings]);
 
   // Persist first-time inline tooltip dismissals
@@ -143,12 +169,22 @@ export default function App() {
     async function hydrate() {
       const dbSettings = await loadSettingsFromDb();
       if (!cancelled) {
-        const params = new URLSearchParams(window.location.search);
-        setSettings(
-          params.get('autostart') === '1'
-            ? { ...dbSettings, hasSeenOnboarding: true }
-            : dbSettings
-        );
+        settingsHydratedRef.current = true;
+        if (!userModifiedSettingsRef.current) {
+          let initialTheme: 'light' | 'dark' = 'dark';
+          try {
+            initialTheme = window.localStorage.getItem('kagoj_theme') === 'light' ? 'light' : 'dark';
+          } catch {
+            initialTheme = 'dark';
+          }
+          const darkMode = initialTheme !== 'light';
+          const params = new URLSearchParams(window.location.search);
+          setSettings(
+            params.get('autostart') === '1'
+              ? { ...dbSettings, darkMode, hasSeenOnboarding: true }
+              : { ...dbSettings, darkMode }
+          );
+        }
       }
       const stored = await loadDocumentsFromDb();
       if (!cancelled) {
@@ -184,6 +220,8 @@ export default function App() {
   }, [toast]);
 
   const updateSettings = (patch: Partial<AppSettings>) => {
+    userModifiedSettingsRef.current = true;
+    settingsHydratedRef.current = true;
     setSettings((prev) => ({ ...prev, ...patch }));
   };
 
@@ -240,13 +278,17 @@ export default function App() {
 
         try {
           const bytes = new Uint8Array(await file.arrayBuffer());
+          const [{ PDFDocument }, { hydratePdfPagesForEditor }] = await Promise.all([
+            import('pdf-lib'),
+            import('./utils/pdfProcessor'),
+          ]);
           const pdf = await PDFDocument.load(bytes);
           const count = pdf.getPageCount();
           setFilterPrepProgress({ title: file.name, done: 0, total: Math.max(1, count) });
 
           const hydrated = await hydratePdfPagesForEditor(bytes, {
-            scale: 2.2,
-            jpegQuality: 0.92,
+            scale: 2.0,
+            jpegQuality: 0.82,
             signal: controller.signal,
             onProgress: ({ done, total }) =>
               setFilterPrepProgress({ title: file.name, done, total }),
@@ -266,7 +308,7 @@ export default function App() {
           };
           importedPdfs.push({ doc, pages: hydrated.pages });
         } catch (err) {
-          if (err instanceof DOMException && err.name === 'AbortError') {
+          if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
             setFilterPrepProgress(null);
             return;
           }
@@ -283,12 +325,18 @@ export default function App() {
           }
         }
       } else if (file.type.startsWith('image/')) {
-        const url = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.readAsDataURL(file);
-        });
-        imageUrls.push(url);
+        try {
+          const { capImageBlobToJpegDataUrl } = await import('./utils/imageFilters');
+          const url = await capImageBlobToJpegDataUrl(file, 2200, 0.82);
+          imageUrls.push(url);
+        } catch {
+          showToast(
+            settings.lang === 'bn'
+              ? 'ছবিটি পড়া যায়নি বা ফাইলটি নষ্ট।'
+              : 'Could not read this image file.',
+            file.name
+          );
+        }
       }
     }
 
@@ -359,9 +407,10 @@ export default function App() {
     });
 
     try {
+      const { hydrateDocForEditor } = await import('./utils/pdfProcessor');
       const hydrated = await hydrateDocForEditor(doc, {
-        scale: 2.2,
-        jpegQuality: 0.92,
+        scale: 2.0,
+        jpegQuality: 0.82,
         signal: controller.signal,
         onProgress: ({ done, total }) =>
           setFilterPrepProgress({ title: doc.title, done, total }),
@@ -390,7 +439,7 @@ export default function App() {
       setScanAutoCamera(false);
       setScanOpen(true);
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
       showToast(
         settings.lang === 'bn'
           ? 'এই PDF-টি ফিল্টারের জন্য লোড করা যায়নি।'
@@ -405,6 +454,15 @@ export default function App() {
   };
 
   const handleAddPageToDoc = async (doc: DocRecord) => {
+    if (doc.isLocked) {
+      showToast(
+        settings.lang === 'bn'
+          ? 'নতুন পেজ যোগ করতে আগে PDF আনলক করো।'
+          : 'Unlock this PDF first to add pages.',
+        doc.title
+      );
+      return;
+    }
     filterPrepAbortRef.current?.abort();
     const controller = new AbortController();
     filterPrepAbortRef.current = controller;
@@ -415,9 +473,10 @@ export default function App() {
     });
 
     try {
+      const { hydrateDocForEditor } = await import('./utils/pdfProcessor');
       const hydrated = await hydrateDocForEditor(doc, {
-        scale: 2.2,
-        jpegQuality: 0.92,
+        scale: 2.0,
+        jpegQuality: 0.82,
         signal: controller.signal,
         onProgress: ({ done, total }) =>
           setFilterPrepProgress({ title: doc.title, done, total }),
@@ -438,7 +497,7 @@ export default function App() {
       setScanAutoCamera(true);
       setScanOpen(true);
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
       showToast(
         settings.lang === 'bn'
           ? 'নতুন পেজ যোগ করতে PDF লোড করা যায়নি।'
@@ -470,7 +529,7 @@ export default function App() {
 
   return (
     <div
-      className="kagoj-silver-dots min-h-screen relative transition-colors duration-200"
+      className="kagoj-silver-dots min-h-screen relative"
       style={{
         backgroundColor: tokens.canvas,
         color: tokens.text,
@@ -551,58 +610,62 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'files' && (
-          <FilesView
-            tokens={tokens}
-            liteMode={settings.liteMode}
-            lang={settings.lang}
-            docs={docs}
-            onOpenDoc={(doc) => setViewerDocId(doc.id)}
-            onFilterDoc={handleFilterPdfDoc}
-            onRenameDoc={handleRenameDoc}
-            onDeleteDoc={handleDeleteDoc}
-            onDownloadDoc={triggerDownload}
-            onShareDoc={(doc) => {
-              void handleShareDoc(doc);
-            }}
-            onOpenShareOptions={(doc) => {
-              void handleShareDoc(doc, true);
-            }}
-            sharingDocId={sharingDocId}
-            onOpenScan={openNewCameraScan}
-            onImportFiles={handleImportFilesFromHome}
-          />
-        )}
+        <ErrorBoundary lang={settings.lang}>
+          <Suspense fallback={null}>
+            {activeTab === 'files' && (
+              <FilesView
+                tokens={tokens}
+                liteMode={settings.liteMode}
+                lang={settings.lang}
+                docs={docs}
+                onOpenDoc={(doc) => setViewerDocId(doc.id)}
+                onFilterDoc={handleFilterPdfDoc}
+                onRenameDoc={handleRenameDoc}
+                onDeleteDoc={handleDeleteDoc}
+                onDownloadDoc={triggerDownload}
+                onShareDoc={(doc) => {
+                  void handleShareDoc(doc);
+                }}
+                onOpenShareOptions={(doc) => {
+                  void handleShareDoc(doc, true);
+                }}
+                sharingDocId={sharingDocId}
+                onOpenScan={openNewCameraScan}
+                onImportFiles={handleImportFilesFromHome}
+              />
+            )}
 
-        {activeTab === 'tools' && (
-          <PdfToolsView
-            tokens={tokens}
-            liteMode={settings.liteMode}
-            lang={settings.lang}
-            docs={docs}
-            activeTool={activeTool}
-            preselectedDocId={toolPreselectedDocId}
-            onSelectTool={setActiveTool}
-            onAddDoc={(doc) => setDocs((prev) => [doc, ...prev])}
-            onUpdateDoc={(updated) =>
-              setDocs((prev) => prev.map((d) => (d.id === updated.id ? updated : d)))
-            }
-            onOpenViewer={(doc) => setViewerDocId(doc.id)}
-            onFilterDoc={handleFilterPdfDoc}
-            onOpenScan={openNewCameraScan}
-            onShowToast={(msg) => showToast(msg)}
-          />
-        )}
+            {activeTab === 'tools' && (
+              <PdfToolsView
+                tokens={tokens}
+                liteMode={settings.liteMode}
+                lang={settings.lang}
+                docs={docs}
+                activeTool={activeTool}
+                preselectedDocId={toolPreselectedDocId}
+                onSelectTool={setActiveTool}
+                onAddDoc={(doc) => setDocs((prev) => [doc, ...prev])}
+                onUpdateDoc={(updated) =>
+                  setDocs((prev) => prev.map((d) => (d.id === updated.id ? updated : d)))
+                }
+                onOpenViewer={(doc) => setViewerDocId(doc.id)}
+                onFilterDoc={handleFilterPdfDoc}
+                onOpenScan={openNewCameraScan}
+                onShowToast={(msg) => showToast(msg)}
+              />
+            )}
 
-        {activeTab === 'profile' && (
-          <SettingsProfileView
-            tokens={tokens}
-            settings={settings}
-            onUpdateSettings={updateSettings}
-            onReplayOnboarding={() => updateSettings({ hasSeenOnboarding: false })}
-            onShowToast={(msg) => showToast(msg)}
-          />
-        )}
+            {activeTab === 'profile' && (
+              <SettingsProfileView
+                tokens={tokens}
+                settings={settings}
+                onUpdateSettings={updateSettings}
+                onReplayOnboarding={() => updateSettings({ hasSeenOnboarding: false })}
+                onShowToast={(msg) => showToast(msg)}
+              />
+            )}
+          </Suspense>
+        </ErrorBoundary>
       </main>
 
       <FloatingDock
@@ -619,14 +682,16 @@ export default function App() {
         onImportFiles={handleImportFilesFromHome}
       />
 
-      {!settings.hasSeenOnboarding && (
-        <OnboardingModal
-          tokens={tokens}
-          liteMode={settings.liteMode}
-          lang={settings.lang}
-          onFinish={() => updateSettings({ hasSeenOnboarding: true })}
-        />
-      )}
+      <ErrorBoundary lang={settings.lang}>
+        <Suspense fallback={null}>
+          {!settings.hasSeenOnboarding && (
+          <OnboardingModal
+            tokens={tokens}
+            liteMode={settings.liteMode}
+            lang={settings.lang}
+            onFinish={() => updateSettings({ hasSeenOnboarding: true })}
+          />
+        )}
 
       {scanOpen && (
         <ScanEditorModal
@@ -762,20 +827,25 @@ export default function App() {
             setActiveTool(tool);
             setActiveTab('tools');
           }}
-          onScanMore={openNewCameraScan}
+          onScanMore={() => {
+            setViewerDocId(null);
+            openNewCameraScan();
+          }}
         />
       )}
 
-      {shareSheetDoc && (
-        <ShareSheetModal
-          tokens={tokens}
-          liteMode={settings.liteMode}
-          lang={settings.lang}
-          doc={shareSheetDoc}
-          onClose={() => setShareSheetDoc(null)}
-          onShowToast={(msg, subtext) => showToast(msg, subtext)}
-        />
-      )}
+        {shareSheetDoc && (
+          <ShareSheetModal
+            tokens={tokens}
+            liteMode={settings.liteMode}
+            lang={settings.lang}
+            doc={shareSheetDoc}
+            onClose={() => setShareSheetDoc(null)}
+            onShowToast={(msg, subtext) => showToast(msg, subtext)}
+          />
+        )}
+        </Suspense>
+      </ErrorBoundary>
 
       {/* Refined Studio Toast */}
       {toast && (
@@ -816,7 +886,7 @@ export default function App() {
                 setDocs((prev) => [restore, ...prev]);
                 setToast(null);
               }}
-              className="h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+              className="apple-tactile h-8 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
               style={{
                 backgroundColor: tokens.accentSoft,
                 color: tokens.accent,
@@ -878,15 +948,13 @@ export default function App() {
             style={{ backgroundColor: tokens.cardAlt, borderColor: tokens.inkBorder }}
           >
             <div
-              className="h-full rounded-full transition-all duration-150"
+              className="h-full w-full origin-left rounded-full transition-transform duration-150"
               style={{
                 backgroundColor: tokens.accent,
-                width: `${Math.max(
-                  6,
-                  Math.round(
-                    (filterPrepProgress.done / Math.max(1, filterPrepProgress.total)) * 100
-                  )
-                )}%`,
+                transform: `scaleX(${Math.max(
+                  0.06,
+                  Math.min(1, filterPrepProgress.done / Math.max(1, filterPrepProgress.total))
+                )})`,
               }}
             />
           </div>

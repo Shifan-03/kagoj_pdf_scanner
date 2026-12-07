@@ -1,17 +1,19 @@
-import * as pdfjsLib from 'pdfjs-dist';
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { get as idbGet } from 'idb-keyval';
-import { createWorker } from 'tesseract.js';
 import type { DocRecord, OcrLangMode, OcrPageResult, OcrWordBox } from '../types/kagoj';
 
 const TESS_CACHE_PATH = 'kagoj-tess-v1';
 
 let configured = false;
-function ensureWorker() {
+async function getPdfJs() {
+  const [pdfjsLib, workerMod] = await Promise.all([
+    import('pdfjs-dist'),
+    import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+  ]);
   if (!configured) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+    pdfjsLib.GlobalWorkerOptions.workerSrc = workerMod.default;
     configured = true;
   }
+  return pdfjsLib;
 }
 
 interface TextDetectorResult {
@@ -140,6 +142,7 @@ export async function runBilingualTesseractOcr(
   let activePageIdx = 0;
 
   try {
+    const { createWorker } = await import('tesseract.js');
     const worker = await createWorker(langList, 1, {
       cachePath: TESS_CACHE_PATH,
       cacheMethod: 'write',
@@ -307,7 +310,7 @@ export async function extractOcrAndTextFromDoc(
   method: 'pdf-text' | 'tesseract-ocr' | 'shape-ocr' | 'none';
   ocrPages: OcrPageResult[];
 }> {
-  ensureWorker();
+  const pdfjsLib = await getPdfJs();
   const loadingTask = pdfjsLib.getDocument({
     data: new Uint8Array(doc.pdfBytes),
     verbosity: 0,

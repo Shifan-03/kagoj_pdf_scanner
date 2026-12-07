@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, FilePlus2, GraduationCap, Loader2, X } from 'lucide-react';
 import type { DocRecord, Lang } from '../types/kagoj';
 import {
@@ -7,7 +8,6 @@ import {
   type CoverPageData,
   type CoverPageTemplateId,
 } from '../utils/coverPageRenderer';
-import { prependCoverPageToPdfCore } from '../utils/pdfEngine';
 import { COPY, formatPages, type ThemeTokens } from '../utils/themeTokens';
 
 interface CoverPageBuilderModalProps {
@@ -75,6 +75,24 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
     }
   }, [form]);
 
+  useEffect(() => {
+    const canvas = previewCanvasRef.current;
+    return () => {
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, onClose]);
+
   const updateField = <K extends keyof CoverPageData>(key: K, value: CoverPageData[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
   };
@@ -107,6 +125,7 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
         ? `${targetDoc.title.replace(/\.pdf$/i, '')}_with_cover.pdf`
         : `${form.courseCode.trim() || 'Assignment'}_${cleanTopicSlug || 'Cover'}.pdf`;
 
+      const { prependCoverPageToPdfCore } = await import('../utils/pdfEngine');
       const { pdfBytes, pageCount } = await prependCoverPageToPdfCore(
         coverDataUrl,
         targetDoc?.pdfBytes,
@@ -146,7 +165,9 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
     borderColor: tokens.inkBorder,
   };
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -491,6 +512,7 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

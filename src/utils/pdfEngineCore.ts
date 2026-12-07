@@ -1,18 +1,39 @@
-import { PDFDocument, StandardFonts, rgb, type PDFFont } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFRef, StandardFonts, rgb, type PDFFont } from 'pdf-lib';
 import type { OcrPageResult, QualityPreset } from '../types/kagoj';
 
 // A4 dimensions in PDF points (72 DPI)
 export const A4_WIDTH_PT = 595.28;
 export const A4_HEIGHT_PT = 841.89;
 
+/**
+ * Strips unnecessary document metadata (Producer, Creator, Author, Title, Subject,
+ * Keywords, XMP streams, PieceInfo, and embedded page thumbnails) to minimize PDF footprint.
+ */
+export function stripPdfMetadata(pdfDoc: PDFDocument): void {
+  pdfDoc.catalog.delete(PDFName.of('Metadata'));
+  pdfDoc.catalog.delete(PDFName.of('PieceInfo'));
+
+  const infoEntry = pdfDoc.context.trailerInfo.Info;
+  if (infoEntry instanceof PDFRef) {
+    pdfDoc.context.delete(infoEntry);
+  }
+  delete pdfDoc.context.trailerInfo.Info;
+
+  for (const page of pdfDoc.getPages()) {
+    page.node.delete(PDFName.of('Thumb'));
+    page.node.delete(PDFName.of('Metadata'));
+    page.node.delete(PDFName.of('PieceInfo'));
+  }
+}
+
 export function qualityToJpegScale(quality: QualityPreset): { jpegQuality: number; maxWidth: number } {
   switch (quality) {
     case 'low':
-      return { jpegQuality: 0.45, maxWidth: 960 };
+      return { jpegQuality: 0.48, maxWidth: 960 };
     case 'medium':
-      return { jpegQuality: 0.72, maxWidth: 1400 };
+      return { jpegQuality: 0.74, maxWidth: 1400 };
     case 'high':
-      return { jpegQuality: 0.9, maxWidth: 1800 };
+      return { jpegQuality: 0.82, maxWidth: 1800 };
   }
 }
 
@@ -103,11 +124,8 @@ export async function buildPdfFromImagesCore(
   if (imageDataUrls.length === 0) {
     throw new Error('Add at least one page before saving PDF.');
   }
-  const pdfDoc = await PDFDocument.create();
-  if (options?.title) {
-    pdfDoc.setTitle(options.title);
-  }
-  pdfDoc.setCreator('Kagoj PDF Scanner');
+  const pdfDoc = await PDFDocument.create({ updateMetadata: false });
+  void options?.title;
 
   const hasOcrWords = Boolean(options?.ocrPages?.some((p) => p.words.length > 0));
   let ocrFont: PDFFont | null = null;
@@ -176,6 +194,7 @@ export async function buildPdfFromImagesCore(
     options?.onProgress?.(i + 1, imageDataUrls.length);
   }
 
+  stripPdfMetadata(pdfDoc);
   return pdfDoc.save({ useObjectStreams: true });
 }
 
@@ -187,18 +206,18 @@ export async function mergePdfBytesCore(
   if (inputs.length < 2) {
     throw new Error('Select at least 2 PDFs to merge.');
   }
-  const merged = await PDFDocument.create();
-  merged.setTitle(title);
-  merged.setCreator('Kagoj PDF Scanner');
+  void title;
+  const merged = await PDFDocument.create({ updateMetadata: false });
 
   for (let i = 0; i < inputs.length; i++) {
-    const src = await PDFDocument.load(inputs[i]);
+    const src = await PDFDocument.load(inputs[i], { updateMetadata: false });
     const copied = await merged.copyPages(src, src.getPageIndices());
     for (const p of copied) {
       merged.addPage(p);
     }
     onProgress?.(i + 1, inputs.length);
   }
+  stripPdfMetadata(merged);
   const saved = await merged.save({ useObjectStreams: true });
   return { pdfBytes: saved, pageCount: merged.getPageCount() };
 }
@@ -209,16 +228,16 @@ export async function splitPdfBytesCore(
   rangeInput?: string,
   onProgress?: (done: number, total: number) => void
 ): Promise<Array<{ pdfBytes: Uint8Array; pageIndices: number[]; labelSuffix: string }>> {
-  const src = await PDFDocument.load(input);
+  const src = await PDFDocument.load(input, { updateMetadata: false });
   const total = src.getPageCount();
 
   if (mode === 'single') {
     const outputs: Array<{ pdfBytes: Uint8Array; pageIndices: number[]; labelSuffix: string }> = [];
     for (let i = 0; i < total; i++) {
-      const out = await PDFDocument.create();
-      out.setCreator('Kagoj PDF Scanner');
+      const out = await PDFDocument.create({ updateMetadata: false });
       const [page] = await out.copyPages(src, [i]);
       out.addPage(page);
+      stripPdfMetadata(out);
       outputs.push({
         pdfBytes: await out.save({ useObjectStreams: true }),
         pageIndices: [i],
@@ -230,12 +249,12 @@ export async function splitPdfBytesCore(
   }
 
   const indices = parsePageRanges(rangeInput ?? '', total);
-  const out = await PDFDocument.create();
-  out.setCreator('Kagoj PDF Scanner');
+  const out = await PDFDocument.create({ updateMetadata: false });
   const pages = await out.copyPages(src, indices);
   for (const p of pages) {
     out.addPage(p);
   }
+  stripPdfMetadata(out);
   onProgress?.(1, 1);
   return [
     {
@@ -253,19 +272,19 @@ export async function reorderAndDeletePdfBytesCore(
   if (keepOrderIndices.length === 0) {
     throw new Error('Keep at least one page in the PDF.');
   }
-  const src = await PDFDocument.load(input);
+  const src = await PDFDocument.load(input, { updateMetadata: false });
   const total = src.getPageCount();
   for (const idx of keepOrderIndices) {
     if (idx < 0 || idx >= total) {
       throw new Error(`Invalid page index ${idx + 1} for ${total}-page PDF.`);
     }
   }
-  const out = await PDFDocument.create();
-  out.setCreator('Kagoj PDF Scanner');
+  const out = await PDFDocument.create({ updateMetadata: false });
   const copied = await out.copyPages(src, keepOrderIndices);
   for (const p of copied) {
     out.addPage(p);
   }
+  stripPdfMetadata(out);
   return out.save({ useObjectStreams: true });
 }
 
@@ -292,11 +311,8 @@ export async function prependCoverPageToPdfCore(
   existingPdfBytes?: Uint8Array,
   title?: string
 ): Promise<{ pdfBytes: Uint8Array; pageCount: number }> {
-  const outDoc = await PDFDocument.create();
-  if (title) {
-    outDoc.setTitle(title);
-  }
-  outDoc.setCreator('Kagoj PDF Scanner');
+  void title;
+  const outDoc = await PDFDocument.create({ updateMetadata: false });
 
   const { bytes, mime } = dataUrlToBytes(coverImageDataUrl);
   const embedded = mime.includes('png')
@@ -312,13 +328,14 @@ export async function prependCoverPageToPdfCore(
   });
 
   if (existingPdfBytes && existingPdfBytes.byteLength > 0) {
-    const srcDoc = await PDFDocument.load(existingPdfBytes);
+    const srcDoc = await PDFDocument.load(existingPdfBytes, { updateMetadata: false });
     const copied = await outDoc.copyPages(srcDoc, srcDoc.getPageIndices());
     for (const p of copied) {
       outDoc.addPage(p);
     }
   }
 
+  stripPdfMetadata(outDoc);
   return {
     pdfBytes: await outDoc.save({ useObjectStreams: true }),
     pageCount: outDoc.getPageCount(),

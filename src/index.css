@@ -91,10 +91,7 @@
   border-style: solid;
   transition:
     transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .kagoj-bx-press:active {
@@ -104,10 +101,7 @@
 .apple-tactile {
   transition:
     transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -159,41 +153,88 @@
   display: none;
 }
 
-/* Cursor-follow radial sheen for Bento & document cards */
-.apple-spotlight-card {
+/* Cursor-follow & Touch-tracking Refractive Glass Rim + Whisper Inner Tint */
+:where(.kagoj-rim-card) {
   position: relative;
 }
 
-.apple-spotlight-card::after {
-  content: '';
+.kagoj-rim-tint {
   position: absolute;
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
+  z-index: 0;
   opacity: 0;
-  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 300ms cubic-bezier(0.22, 1, 0.36, 1);
   background: radial-gradient(
-    260px circle at var(--spot-x, 50%) var(--spot-y, 50%),
-    rgba(16, 185, 129, 0.09),
-    transparent 68%
+    220px circle at var(--rim-x, 50%) var(--rim-y, 50%),
+    rgba(16, 185, 129, 0.04),
+    transparent 72%
   );
 }
 
-.dark .apple-spotlight-card::after {
+.dark .kagoj-rim-tint {
   background: radial-gradient(
-    260px circle at var(--spot-x, 50%) var(--spot-y, 50%),
-    rgba(16, 185, 129, 0.14),
-    transparent 68%
+    240px circle at var(--rim-x, 50%) var(--rim-y, 50%),
+    rgba(16, 185, 129, 0.08),
+    transparent 72%
   );
 }
 
+.kagoj-rim-glow {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: radial-gradient(
+    180px circle at var(--rim-x, 50%) var(--rim-y, 50%),
+    rgba(16, 185, 129, 0.85),
+    rgba(5, 150, 105, 0.35) 45%,
+    transparent 75%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+
+.dark .kagoj-rim-glow {
+  background: radial-gradient(
+    180px circle at var(--rim-x, 50%) var(--rim-y, 50%),
+    rgba(16, 185, 129, 0.9),
+    rgba(16, 185, 129, 0.35) 45%,
+    transparent 75%
+  );
+}
+
+.kagoj-rim-card[data-rim-active="true"] > .kagoj-rim-glow,
+.kagoj-rim-card[data-rim-active="true"] > .kagoj-rim-tint {
+  opacity: 1;
+}
+
+/* Subtle ceramic edge hover & offscreen rendering optimization */
 @media (hover: hover) and (pointer: fine) {
-  .apple-spotlight-card:hover::after {
-    opacity: 1;
-  }
   :not(.dark) .kagoj-ceramic-hover:hover {
     border-color: rgba(15, 23, 42, 0.14) !important;
   }
+}
+
+.kagoj-list-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 84px;
+}
+
+.kagoj-grid-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 250px;
 }
 
 /* Optical scan-line sweep inside the Live Document Preview Stage */
@@ -221,7 +262,8 @@
 @media (prefers-reduced-motion: reduce) {
   .kagoj-bx,
   .apple-tactile,
-  .apple-spotlight-card::after {
+  .kagoj-rim-glow,
+  .kagoj-rim-tint {
     transition: none;
   }
   .kagoj-bx-press:active,
@@ -236,18 +278,4 @@
   .kagoj-scan-line {
     opacity: 0;
   }
-}
-
-@keyframes kagoj-shimmer {
-  0% {
-    background-position: -200% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
-}
-
-.kagoj-shimmer {
-  background-size: 200% 100%;
-  animation: kagoj-shimmer 1.2s infinite linear;
 }

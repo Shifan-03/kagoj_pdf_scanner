@@ -137,3 +137,23 @@ test('optimizePdfTargetSizeWithBinarySearch picks sharpest DPI & quality fitting
   assert.ok(progressLog.length >= 4);
 });
 
+test('generated and merged PDFs strip Producer, Creator, Author, Title, and Keywords metadata', async () => {
+  const pdf = await buildPdfFromImages([TINY_PNG_DATA_URL], { title: 'Confidential Student Doc' });
+  const loaded = await PDFDocument.load(pdf, { updateMetadata: false });
+  assert.equal(loaded.context.trailerInfo.Info, undefined);
+  assert.equal(loaded.getTitle(), undefined);
+  assert.equal(loaded.getProducer(), undefined);
+  assert.equal(loaded.getCreator(), undefined);
+  assert.equal(loaded.getAuthor(), undefined);
+  assert.equal(loaded.getSubject(), undefined);
+  assert.equal(loaded.getKeywords(), undefined);
+  assert.equal(new TextDecoder('latin1').decode(pdf).includes('Hopding'), false);
+
+  const merged = await mergePdfBytes([pdf, pdf], 'Merged');
+  const loadedMerged = await PDFDocument.load(merged.pdfBytes, { updateMetadata: false });
+  assert.equal(loadedMerged.context.trailerInfo.Info, undefined);
+  assert.equal(loadedMerged.getTitle(), undefined);
+  assert.equal(loadedMerged.getProducer(), undefined);
+  assert.equal(loadedMerged.getCreator(), undefined);
+});
+

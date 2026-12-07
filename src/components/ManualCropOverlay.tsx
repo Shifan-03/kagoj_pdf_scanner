@@ -64,17 +64,17 @@ function adjustQuadByHandle(
     // Keep corners well-ordered without crossing opposite sides
     const minGap = 0.08;
     if (idx === 0) {
-      next[0].x = Math.min(next[0].x, next[1].x - minGap, next[2].x - minGap);
-      next[0].y = Math.min(next[0].y, next[3].y - minGap, next[2].y - minGap);
+      next[0].x = clamp01(Math.min(next[0].x, next[1].x - minGap, next[2].x - minGap));
+      next[0].y = clamp01(Math.min(next[0].y, next[3].y - minGap, next[2].y - minGap));
     } else if (idx === 1) {
-      next[1].x = Math.max(next[1].x, next[0].x + minGap, next[3].x + minGap);
-      next[1].y = Math.min(next[1].y, next[2].y - minGap, next[3].y - minGap);
+      next[1].x = clamp01(Math.max(next[1].x, next[0].x + minGap, next[3].x + minGap));
+      next[1].y = clamp01(Math.min(next[1].y, next[2].y - minGap, next[3].y - minGap));
     } else if (idx === 2) {
-      next[2].x = Math.max(next[2].x, next[3].x + minGap, next[0].x + minGap);
-      next[2].y = Math.max(next[2].y, next[1].y + minGap, next[0].y + minGap);
+      next[2].x = clamp01(Math.max(next[2].x, next[3].x + minGap, next[0].x + minGap));
+      next[2].y = clamp01(Math.max(next[2].y, next[1].y + minGap, next[0].y + minGap));
     } else if (idx === 3) {
-      next[3].x = Math.min(next[3].x, next[2].x - minGap, next[1].x - minGap);
-      next[3].y = Math.max(next[3].y, next[0].y + minGap, next[1].y + minGap);
+      next[3].x = clamp01(Math.min(next[3].x, next[2].x - minGap, next[1].x - minGap));
+      next[3].y = clamp01(Math.max(next[3].y, next[0].y + minGap, next[1].y + minGap));
     }
     return normalizeQuad(next);
   }

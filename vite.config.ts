@@ -4,14 +4,13 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig({
-  base: '/kagoj_pdf_scanner/',
+export default defineConfig(({command}) => ({
+  base: command === 'build' ? '/kagoj_pdf_scanner/' : '/',
   plugins: [
     react(),
     tailwindcss(),
     // Copies src/assets into dist/ so root-relative URLs like
-    // "/src/assets/images/..." (e.g. generate_image output) still resolve
-    // in production builds. Do not remove.
+    // "/src/assets/images/..." still resolve in production builds.
     {
       name: 'copy-unbundled-src-assets',
       apply: 'build',
@@ -19,8 +18,8 @@ export default defineConfig({
         if (error) {
           return;
         }
-        const distDir = path.resolve(__dirname, 'dist');
-        const srcAssets = path.resolve(__dirname, 'src/assets');
+        const distDir = path.resolve(import.meta.dirname, 'dist');
+        const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
         const distAssets = path.resolve(distDir, 'src/assets');
         if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
           fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -33,10 +32,46 @@ export default defineConfig({
   },
   build: {
     target: 'esnext',
+    minify: 'esbuild',
+    sourcemap: false,
+    cssCodeSplit: true,
+    assetsInlineLimit: 4096,
+    chunkSizeWarningLimit: 600,
+    rolldownOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) {
+            return 'react-vendor';
+          }
+          if (id.includes('pdf-lib') || id.includes('@pdf-lib')) {
+            return 'pdf-lib';
+          }
+          if (id.includes('pdfjs-dist')) {
+            return 'pdfjs';
+          }
+          if (id.includes('tesseract.js')) {
+            return 'tesseract';
+          }
+          if (id.includes('@firebase/firestore') || id.includes('firebase/firestore')) {
+            return 'firebase-firestore';
+          }
+          if (id.includes('@firebase/auth') || id.includes('firebase/auth')) {
+            return 'firebase-auth';
+          }
+          if (id.includes('firebase') || id.includes('@firebase')) {
+            return 'firebase-core';
+          }
+          if (id.includes('@techstark/opencv-js')) {
+            return 'opencv';
+          }
+        },
+      },
+    },
   },
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, '.'),
+      '@': path.resolve(import.meta.dirname, '.'),
     },
   },
   server: {
@@ -49,4 +84,4 @@ export default defineConfig({
     // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
     watch: process.env.DISABLE_HMR === 'true' ? null : {},
   },
-});
+}));

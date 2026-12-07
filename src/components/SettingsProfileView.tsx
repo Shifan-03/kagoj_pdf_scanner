@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   Download,
@@ -34,6 +35,47 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
   const [infoModal, setInfoModal] = useState<'privacy' | 'licenses' | 'support' | 'iosInstall' | null>(null);
   const [showDesignTokens, setShowDesignTokens] = useState(false);
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+
+  useEffect(() => {
+    if (!infoModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setInfoModal(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [infoModal]);
+
+  const handleCopySupportNumber = async () => {
+    triggerHaptic(10);
+    const num = '01700-000000';
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(num);
+        copied = true;
+      }
+    } catch {
+      // Fallback below
+    }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = num;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        ta.remove();
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      onShowToast(settings.lang === 'bn' ? 'নম্বর কপি হয়েছে!' : 'Number copied!');
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -509,13 +551,15 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
       </div>
 
       {/* Info Modal (Privacy / Licenses / Support / iOS Install) -> Mobile Glassmorphic Bottom Sheet */}
-      {infoModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setInfoModal(null)}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm"
-        >
+      {infoModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setInfoModal(null)}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-sm"
+          >
           <div
             onClick={(e) => e.stopPropagation()}
             className={`kagoj-bx kagoj-sheet-enter w-full max-w-md rounded-t-3xl sm:rounded-2xl p-6 space-y-4 ${
@@ -601,11 +645,7 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => {
-                      triggerHaptic(10);
-                      navigator.clipboard?.writeText('01700-000000');
-                      onShowToast('Number copied!');
-                    }}
+                    onClick={() => void handleCopySupportNumber()}
                     className="active:scale-[0.96] transition-transform duration-150 h-8 px-3 rounded-lg text-xs font-semibold cursor-pointer"
                     style={{ backgroundColor: tokens.accent, color: tokens.accentText }}
                   >
@@ -630,10 +670,11 @@ export const SettingsProfileView: React.FC<SettingsProfileViewProps> = ({
               >
                 {t.actionClose}
               </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
