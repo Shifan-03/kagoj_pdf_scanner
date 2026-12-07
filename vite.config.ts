@@ -4,9 +4,9 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({command}) => {
   return {
-    base: '/',
+    base: command === 'build' ? '/kagoj_pdf_scanner/' : '/',
     plugins: [
       react(),
       tailwindcss(),
@@ -29,6 +29,12 @@ export default defineConfig(() => {
         },
       },
     ],
+    worker: {
+      format: 'es',
+    },
+    build: {
+      target: 'esnext',
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
