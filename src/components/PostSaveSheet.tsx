@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { DocRecord, Lang, OcrPageResult } from '../types/kagoj';
+import { triggerHaptic } from '../utils/haptics';
 import { extractOcrAndTextFromDoc } from '../utils/ocrExtractor';
 import { buildPdfFromImages } from '../utils/pdfEngine';
 import { COPY, formatBytes, formatPages, type ThemeTokens } from '../utils/themeTokens';
@@ -22,8 +23,10 @@ interface PostSaveSheetProps {
   liteMode: boolean;
   lang: Lang;
   doc: DocRecord;
+  sharingDocId?: string | null;
   onClose: () => void;
   onShare: (doc: DocRecord) => void;
+  onOpenShareOptions?: (doc: DocRecord) => void;
   onCompress: (doc: DocRecord) => void;
   onViewPdf: (doc: DocRecord) => void;
   onUpdateDoc?: (updated: DocRecord) => void;
@@ -34,8 +37,10 @@ export const PostSaveSheet: React.FC<PostSaveSheetProps> = ({
   liteMode,
   lang,
   doc,
+  sharingDocId,
   onClose,
   onShare,
+  onOpenShareOptions,
   onCompress,
   onViewPdf,
   onUpdateDoc,
@@ -113,37 +118,46 @@ export const PostSaveSheet: React.FC<PostSaveSheetProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={t.postSaveTitle}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm p-0 sm:p-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="kagoj-bx w-full max-w-lg rounded-t-[28px] sm:rounded-[28px] p-4 sm:p-6 space-y-4 max-h-[88dvh] overflow-y-auto"
+        className={`kagoj-bx kagoj-sheet-enter w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-5 max-h-[88dvh] overflow-y-auto ${
+          liteMode ? '' : 'backdrop-blur-2xl backdrop-saturate-150'
+        }`}
         style={{
-          backgroundColor: tokens.card,
+          backgroundColor: tokens.glassBg,
           color: tokens.text,
           borderColor: tokens.inkBorder,
-          boxShadow: liteMode ? 'none' : `0 -4px 0 ${tokens.lime}`,
+          borderTopColor: tokens.specularBorderTop,
+          boxShadow: liteMode ? 'none' : tokens.ambientShadow,
+          paddingBottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))',
         }}
       >
-        <div className="w-12 h-1.5 rounded-full bg-black/20 dark:bg-white/20 mx-auto sm:hidden" />
+        <div
+          className="w-10 h-1.5 rounded-full mx-auto sm:hidden"
+          style={{ backgroundColor: tokens.inkBorder }}
+        />
 
         {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <span
-              className="w-11 h-11 rounded-full flex items-center justify-center shrink-0 border-2"
+              className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border"
               style={{
-                backgroundColor: tokens.lime,
-                color: '#111111',
-                borderColor: '#111111',
+                backgroundColor: tokens.accentSoft,
+                color: tokens.accent,
+                borderColor: tokens.accentBorder,
               }}
             >
-              <Check size={22} strokeWidth={3} />
+              <Check size={20} strokeWidth={2} />
             </span>
             <div className="min-w-0">
-              <h2 className="text-lg sm:text-xl font-bold leading-tight">{t.postSaveTitle}</h2>
-              <p className="text-xs font-medium truncate" style={{ color: tokens.muted }}>
+              <h2 className="text-lg font-semibold leading-tight tracking-[-0.02em]">
+                {t.postSaveTitle}
+              </h2>
+              <p className="text-xs tabular-nums truncate mt-0.5" style={{ color: tokens.muted }}>
                 {doc.title} · {formatPages(doc.pageCount, lang)} · {formatBytes(doc.sizeBytes, lang)}
               </p>
             </div>
@@ -152,43 +166,58 @@ export const PostSaveSheet: React.FC<PostSaveSheetProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="kagoj-bx h-9 px-3 rounded-full inline-flex items-center gap-1 text-xs font-bold cursor-pointer shrink-0"
+            className="kagoj-bx h-9 px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer shrink-0 whitespace-nowrap"
             style={{
               backgroundColor: tokens.cardAlt,
               color: tokens.text,
               borderColor: tokens.inkBorder,
             }}
           >
-            <X size={14} />
+            <X size={14} strokeWidth={1.75} />
             <span>{t.actionClose}</span>
           </button>
         </div>
 
         {ocrState === 'idle' ? (
-          <>
-            <p className="text-xs sm:text-sm font-semibold" style={{ color: tokens.muted }}>
+          <div className="space-y-3">
+            <p className="text-xs sm:text-sm" style={{ color: tokens.muted }}>
               {t.postSaveSubtitle}
             </p>
 
-            {/* 4 1-Tap Direct Action Buttons */}
+            {/* 4 1-Tap Direct Action Cards */}
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => onShare(doc)}
-                className="kagoj-bx kagoj-bx-press min-h-[84px] rounded-[22px] p-3.5 text-left flex flex-col justify-between gap-2 cursor-pointer"
+                disabled={sharingDocId === doc.id}
+                onClick={() => {
+                  triggerHaptic(10);
+                  onShare(doc);
+                }}
+                className="kagoj-bx kagoj-bx-press active:scale-[0.96] transition-transform duration-150 min-h-[96px] rounded-2xl p-4 text-left flex flex-col justify-between gap-3 cursor-pointer disabled:opacity-75"
                 style={{
-                  backgroundColor: tokens.lime,
-                  color: '#111111',
-                  borderColor: tokens.inkBorder,
-                  boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+                  backgroundColor: tokens.accentSoft,
+                  color: tokens.text,
+                  borderColor: tokens.accentBorder,
                 }}
               >
-                <span className="w-9 h-9 rounded-full bg-white border-2 border-[#111111] flex items-center justify-center">
-                  <Share2 size={17} strokeWidth={2.4} />
+                <span
+                  className="w-9 h-9 rounded-lg flex items-center justify-center"
+                  style={{
+                    backgroundColor: tokens.accent,
+                    color: tokens.accentText,
+                  }}
+                >
+                  {sharingDocId === doc.id ? (
+                    <Loader2 size={17} strokeWidth={2} className="animate-spin" />
+                  ) : (
+                    <Share2 size={17} strokeWidth={1.75} />
+                  )}
                 </span>
                 <div>
-                  <span className="block text-sm font-bold leading-tight">{t.postSaveShare}</span>
-                  <span className="block text-[11px] font-medium text-[#111111]/80">
+                  <span className="block text-sm font-semibold leading-tight">
+                    {sharingDocId === doc.id ? t.actionSharing : t.postSaveShare}
+                  </span>
+                  <span className="block text-xs mt-0.5" style={{ color: tokens.muted }}>
                     {t.postSaveShareSub}
                   </span>
                 </div>
@@ -196,21 +225,31 @@ export const PostSaveSheet: React.FC<PostSaveSheetProps> = ({
 
               <button
                 type="button"
-                onClick={() => onCompress(doc)}
-                className="kagoj-bx kagoj-bx-press min-h-[84px] rounded-[22px] p-3.5 text-left flex flex-col justify-between gap-2 cursor-pointer"
+                onClick={() => {
+                  triggerHaptic(10);
+                  onCompress(doc);
+                }}
+                className="kagoj-bx kagoj-bx-press active:scale-[0.96] transition-transform duration-150 min-h-[96px] rounded-2xl p-4 text-left flex flex-col justify-between gap-3 cursor-pointer"
                 style={{
-                  backgroundColor: tokens.violet,
-                  color: '#111111',
+                  backgroundColor: tokens.cardAlt,
+                  color: tokens.text,
                   borderColor: tokens.inkBorder,
-                  boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
                 }}
               >
-                <span className="w-9 h-9 rounded-full bg-white border-2 border-[#111111] flex items-center justify-center">
-                  <Minimize2 size={17} strokeWidth={2.4} />
+                <span
+                  className="w-9 h-9 rounded-lg flex items-center justify-center"
+                  style={{
+                    backgroundColor: tokens.iconBg,
+                    color: tokens.text,
+                  }}
+                >
+                  <Minimize2 size={17} strokeWidth={1.75} />
                 </span>
                 <div>
-                  <span className="block text-sm font-bold leading-tight">{t.postSaveCompress}</span>
-                  <span className="block text-[11px] font-medium text-[#111111]/80">
+                  <span className="block text-sm font-semibold leading-tight">
+                    {t.postSaveCompress}
+                  </span>
+                  <span className="block text-xs mt-0.5" style={{ color: tokens.muted }}>
                     {t.postSaveCompressSub}
                   </span>
                 </div>
@@ -218,21 +257,31 @@ export const PostSaveSheet: React.FC<PostSaveSheetProps> = ({
 
               <button
                 type="button"
-                onClick={handleExtractOcr}
-                className="kagoj-bx kagoj-bx-press min-h-[84px] rounded-[22px] p-3.5 text-left flex flex-col justify-between gap-2 cursor-pointer"
+                onClick={() => {
+                  triggerHaptic(10);
+                  void handleExtractOcr();
+                }}
+                className="kagoj-bx kagoj-bx-press active:scale-[0.96] transition-transform duration-150 min-h-[96px] rounded-2xl p-4 text-left flex flex-col justify-between gap-3 cursor-pointer"
                 style={{
-                  backgroundColor: tokens.sky,
-                  color: '#111111',
+                  backgroundColor: tokens.cardAlt,
+                  color: tokens.text,
                   borderColor: tokens.inkBorder,
-                  boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
                 }}
               >
-                <span className="w-9 h-9 rounded-full bg-white border-2 border-[#111111] flex items-center justify-center">
-                  <FileText size={17} strokeWidth={2.4} />
+                <span
+                  className="w-9 h-9 rounded-lg flex items-center justify-center"
+                  style={{
+                    backgroundColor: tokens.iconBg,
+                    color: tokens.text,
+                  }}
+                >
+                  <FileText size={17} strokeWidth={1.75} />
                 </span>
                 <div>
-                  <span className="block text-sm font-bold leading-tight">{t.postSaveOcr}</span>
-                  <span className="block text-[11px] font-medium text-[#111111]/80">
+                  <span className="block text-sm font-semibold leading-tight">
+                    {t.postSaveOcr}
+                  </span>
+                  <span className="block text-xs mt-0.5" style={{ color: tokens.muted }}>
                     {t.postSaveOcrSub}
                   </span>
                 </div>
@@ -240,38 +289,57 @@ export const PostSaveSheet: React.FC<PostSaveSheetProps> = ({
 
               <button
                 type="button"
-                onClick={() => onViewPdf(doc)}
-                className="kagoj-bx kagoj-bx-press min-h-[84px] rounded-[22px] p-3.5 text-left flex flex-col justify-between gap-2 cursor-pointer"
+                onClick={() => {
+                  triggerHaptic(10);
+                  onViewPdf(doc);
+                }}
+                className="kagoj-bx kagoj-bx-press active:scale-[0.96] transition-transform duration-150 min-h-[96px] rounded-2xl p-4 text-left flex flex-col justify-between gap-3 cursor-pointer"
                 style={{
                   backgroundColor: tokens.cardAlt,
                   color: tokens.text,
                   borderColor: tokens.inkBorder,
-                  boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
                 }}
               >
                 <span
-                  className="w-9 h-9 rounded-full border-2 flex items-center justify-center"
+                  className="w-9 h-9 rounded-lg flex items-center justify-center"
                   style={{
-                    backgroundColor: tokens.sun,
-                    color: '#111111',
-                    borderColor: '#111111',
+                    backgroundColor: tokens.iconBg,
+                    color: tokens.text,
                   }}
                 >
-                  <Eye size={17} strokeWidth={2.4} />
+                  <Eye size={17} strokeWidth={1.75} />
                 </span>
                 <div>
-                  <span className="block text-sm font-bold leading-tight">{t.postSaveView}</span>
-                  <span className="block text-[11px] font-medium" style={{ color: tokens.muted }}>
+                  <span className="block text-sm font-semibold leading-tight">
+                    {t.postSaveView}
+                  </span>
+                  <span className="block text-xs mt-0.5" style={{ color: tokens.muted }}>
                     {t.postSaveViewSub}
                   </span>
                 </div>
               </button>
             </div>
-          </>
+            {onOpenShareOptions && (
+              <div className="flex justify-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    onOpenShareOptions(doc);
+                  }}
+                  className="apple-tactile px-3 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer hover:underline"
+                  style={{ color: tokens.muted }}
+                >
+                  <Share2 size={13} strokeWidth={1.75} />
+                  <span>{t.actionShareMore}</span>
+                </button>
+              </div>
+            )}
+          </div>
         ) : ocrState === 'loading' ? (
           <div className="py-10 flex flex-col items-center justify-center gap-3 text-center">
-            <Loader2 size={28} className="animate-spin" />
-            <p className="text-sm font-bold">{t.ocrRunning}</p>
+            <Loader2 size={24} strokeWidth={1.75} className="animate-spin" style={{ color: tokens.accent }} />
+            <p className="text-sm font-medium">{t.ocrRunning}</p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -279,17 +347,19 @@ export const PostSaveSheet: React.FC<PostSaveSheetProps> = ({
               <button
                 type="button"
                 onClick={() => setOcrState('idle')}
-                className="kagoj-bx h-9 px-3 rounded-full text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                className="kagoj-bx h-9 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                 style={{
                   backgroundColor: tokens.cardAlt,
                   color: tokens.text,
                   borderColor: tokens.inkBorder,
                 }}
               >
-                <ArrowLeft size={14} />
+                <ArrowLeft size={14} strokeWidth={1.75} />
                 <span>{lang === 'bn' ? 'পেছনে' : 'Back'}</span>
               </button>
-              <span className="text-xs font-bold">{t.ocrTitle}</span>
+              <span className="text-xs font-medium" style={{ color: tokens.muted }}>
+                {t.ocrTitle}
+              </span>
             </div>
 
             {ocrText ? (
@@ -298,7 +368,7 @@ export const PostSaveSheet: React.FC<PostSaveSheetProps> = ({
                   readOnly
                   value={ocrText}
                   rows={6}
-                  className="w-full rounded-2xl p-3 text-xs sm:text-sm font-medium border-2 resize-none"
+                  className="kagoj-bx w-full rounded-xl p-3.5 text-xs sm:text-sm font-normal resize-none leading-relaxed"
                   style={{
                     backgroundColor: tokens.cardAlt,
                     color: tokens.text,
@@ -308,46 +378,55 @@ export const PostSaveSheet: React.FC<PostSaveSheetProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleCopyOcr}
-                    className="kagoj-bx kagoj-bx-press flex-1 min-w-[110px] h-11 px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    onClick={() => {
+                      triggerHaptic(10);
+                      void handleCopyOcr();
+                    }}
+                    className="kagoj-bx kagoj-bx-press active:scale-[0.96] transition-transform duration-150 flex-1 min-w-[120px] min-h-[48px] px-4 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     style={{
-                      backgroundColor: tokens.lime,
-                      color: '#111111',
-                      borderColor: tokens.inkBorder,
+                      backgroundColor: tokens.accent,
+                      color: tokens.accentText,
+                      borderColor: tokens.accent,
                     }}
                   >
-                    <Copy size={14} />
+                    <Copy size={14} strokeWidth={1.75} />
                     <span>{copied ? t.ocrCopied : t.ocrCopy}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={handleDownloadTxt}
-                    className="kagoj-bx kagoj-bx-press h-11 px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    onClick={() => {
+                      triggerHaptic(10);
+                      handleDownloadTxt();
+                    }}
+                    className="kagoj-bx kagoj-bx-press active:scale-[0.96] transition-transform duration-150 min-h-[48px] px-4 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     style={{
-                      backgroundColor: tokens.sky,
-                      color: '#111111',
+                      backgroundColor: tokens.cardAlt,
+                      color: tokens.text,
                       borderColor: tokens.inkBorder,
                     }}
                   >
-                    <Download size={14} />
+                    <Download size={14} strokeWidth={1.75} />
                     <span>{t.ocrDownloadTxt}</span>
                   </button>
                   {onUpdateDoc && ocrPages.length > 0 && (
                     <button
                       type="button"
                       disabled={embeddingPdf || embeddedDone}
-                      onClick={handleEmbedSearchablePdf}
-                      className="kagoj-bx kagoj-bx-press w-full h-11 px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-75"
+                      onClick={() => {
+                        triggerHaptic(10);
+                        void handleEmbedSearchablePdf();
+                      }}
+                      className="kagoj-bx kagoj-bx-press active:scale-[0.96] transition-transform duration-150 w-full min-h-[48px] px-4 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-65"
                       style={{
-                        backgroundColor: embeddedDone ? tokens.sun : tokens.violet,
-                        color: '#111111',
-                        borderColor: tokens.inkBorder,
+                        backgroundColor: embeddedDone ? tokens.accentSoft : tokens.cardAlt,
+                        color: embeddedDone ? tokens.accent : tokens.text,
+                        borderColor: embeddedDone ? tokens.accentBorder : tokens.inkBorder,
                       }}
                     >
                       {embeddingPdf ? (
-                        <Loader2 size={14} className="animate-spin" />
+                        <Loader2 size={14} strokeWidth={1.75} className="animate-spin" />
                       ) : (
-                        <FileSearch2 size={14} />
+                        <FileSearch2 size={14} strokeWidth={1.75} />
                       )}
                       <span>{embeddedDone ? t.ocrSearchableDone : t.ocrMakeSearchable}</span>
                     </button>
@@ -356,7 +435,7 @@ export const PostSaveSheet: React.FC<PostSaveSheetProps> = ({
               </>
             ) : (
               <div
-                className="rounded-2xl p-4 text-center text-xs sm:text-sm font-medium border"
+                className="rounded-xl p-4 text-center text-xs sm:text-sm border"
                 style={{
                   backgroundColor: tokens.cardAlt,
                   color: tokens.muted,

@@ -33,7 +33,7 @@ export const PageReorderDrawer: React.FC<PageReorderDrawerProps> = ({
   return (
     <div className="space-y-1.5 shrink-0">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] sm:text-xs font-bold" style={{ color: tokens.muted }}>
+        <span className="text-[11px] sm:text-xs font-medium" style={{ color: tokens.muted }}>
           {lang === 'bn'
             ? `পেজ তালিকা (${pages.length}) · টেনে সাজাও`
             : `Pages (${pages.length}) · Drag or tap to switch`}
@@ -74,18 +74,19 @@ export const PageReorderDrawer: React.FC<PageReorderDrawerProps> = ({
                 setDragIdx(null);
                 setDropIdx(null);
               }}
-              className={`kagoj-bx rounded-2xl p-1.5 shrink-0 flex flex-col items-center gap-1 transition-transform ${
+              className={`kagoj-bx rounded-xl p-1.5 shrink-0 flex flex-col items-center gap-1 transition-all ${
                 dragIdx === idx ? 'opacity-55 scale-95' : ''
-              } ${isDropTarget ? 'ring-2 ring-[#FF5FA2]' : ''}`}
+              } ${isDropTarget ? 'ring-2 ring-emerald-500' : ''}`}
               style={{
-                backgroundColor: selected ? tokens.lime : tokens.card,
-                borderColor: isDropTarget ? tokens.pink : tokens.inkBorder,
+                backgroundColor: selected ? tokens.accentSoft : tokens.card,
+                borderColor: isDropTarget || selected ? tokens.accentBorder : tokens.inkBorder,
               }}
             >
               <button
                 type="button"
                 onClick={() => onSelectPage(idx)}
-                className="w-12 h-16 sm:w-14 sm:h-[72px] rounded-xl overflow-hidden cursor-pointer border border-black/20 bg-white relative group"
+                className="w-12 h-16 sm:w-14 sm:h-[72px] rounded-lg overflow-hidden cursor-pointer border bg-white relative group"
+                style={{ borderColor: tokens.inkBorder }}
                 aria-label={`Select page ${idx + 1}`}
               >
                 <img
@@ -98,17 +99,20 @@ export const PageReorderDrawer: React.FC<PageReorderDrawerProps> = ({
                   <GripVertical size={10} />
                 </span>
               </button>
-              <div className="flex items-center gap-0.5">
+              <div className="flex items-center gap-0.5" style={{ color: tokens.text }}>
                 <button
                   type="button"
                   onClick={() => onMovePage(idx, -1)}
                   disabled={idx === 0}
                   aria-label={`Move page ${idx + 1} left`}
-                  className="w-6 h-6 rounded flex items-center justify-center text-[#111111] disabled:opacity-30 cursor-pointer"
+                  className="w-6 h-6 rounded flex items-center justify-center disabled:opacity-30 cursor-pointer"
                 >
-                  <ArrowLeft size={11} />
+                  <ArrowLeft size={11} strokeWidth={1.75} />
                 </button>
-                <span className="text-[11px] font-bold text-[#111111] tabular-nums px-0.5">
+                <span
+                  className="text-[11px] font-medium tabular-nums px-0.5"
+                  style={{ color: selected ? tokens.accent : tokens.text }}
+                >
                   P{idx + 1}
                 </span>
                 <button
@@ -116,17 +120,18 @@ export const PageReorderDrawer: React.FC<PageReorderDrawerProps> = ({
                   onClick={() => onMovePage(idx, 1)}
                   disabled={idx === pages.length - 1}
                   aria-label={`Move page ${idx + 1} right`}
-                  className="w-6 h-6 rounded flex items-center justify-center text-[#111111] disabled:opacity-30 cursor-pointer"
+                  className="w-6 h-6 rounded flex items-center justify-center disabled:opacity-30 cursor-pointer"
                 >
-                  <ArrowRight size={11} />
+                  <ArrowRight size={11} strokeWidth={1.75} />
                 </button>
                 <button
                   type="button"
                   onClick={() => onDeletePage(idx)}
                   aria-label={`${t.actionDelete} page ${idx + 1}`}
-                  className="w-6 h-6 rounded flex items-center justify-center text-[#111111] hover:text-red-600 cursor-pointer"
+                  className="w-6 h-6 rounded flex items-center justify-center hover:text-red-500 cursor-pointer"
+                  style={{ color: tokens.muted }}
                 >
-                  <Trash2 size={11} />
+                  <Trash2 size={11} strokeWidth={1.75} />
                 </button>
               </div>
             </div>

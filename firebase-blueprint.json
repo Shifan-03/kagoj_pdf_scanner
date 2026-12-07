@@ -1,0 +1,59 @@
+{
+  "entities": {
+    "GlobalTelemetryStats": {
+      "title": "GlobalTelemetryStats",
+      "description": "Global atomic community counters for unique anonymous student devices and total browser sessions.",
+      "type": "object",
+      "properties": {
+        "total_unique_users": {
+          "type": "integer",
+          "description": "Total distinct anonymous SHA-256 device hashes registered."
+        },
+        "total_visits": {
+          "type": "integer",
+          "description": "Total distinct browser sessions recorded across devices."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest atomic counter update."
+        }
+      },
+      "required": ["total_unique_users", "total_visits", "updatedAt"]
+    },
+    "AnonymousDeviceRegistration": {
+      "title": "AnonymousDeviceRegistration",
+      "description": "Idempotency marker proving a given cryptographic SHA-256 device hash was counted once. Contains zero PII.",
+      "type": "object",
+      "properties": {
+        "deviceHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "SHA-256 hex digest of the locally stored random UUID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this anonymous device hash was first registered."
+        }
+      },
+      "required": ["deviceHash", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/telemetry/{counterId}": {
+      "schema": {
+        "$ref": "#/entities/GlobalTelemetryStats"
+      },
+      "description": "Public aggregate community counter document at /telemetry/global."
+    },
+    "/telemetry_devices/{deviceHash}": {
+      "schema": {
+        "$ref": "#/entities/AnonymousDeviceRegistration"
+      },
+      "description": "Write-once idempotency records keyed by 64-char SHA-256 device hash to enforce One-Person-One-ID uniqueness."
+    }
+  }
+}

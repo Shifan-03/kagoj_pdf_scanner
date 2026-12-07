@@ -7,10 +7,15 @@ import {
   detectDocumentBounds,
   displayCropToSourceCrop,
   displayQuadToSourceQuad,
+  insetQuad,
+  isQuadStable,
+  isReasonableDocumentQuad,
   normalizeCropRect,
   quadMaxCornerDisplacement,
   quadToBoundingCrop,
   rectToQuad,
+  remapVideoQuadToPhoto,
+  smoothDocumentQuad,
   sourceCropToDisplayCrop,
   sourceQuadToDisplayQuad,
 } from './imageFilters';
@@ -359,4 +364,27 @@ test('intensity parameter smoothly blends filtered pixels from 0% to 100%', () =
   assert.ok(atHalf[0] > input[0] && atHalf[0] < 255);
 });
 
+test('documentDetector smoothing, 2% stability lock, inset, validation, and 16:9->4:3 remap work accurately', () => {
+  const q1 = rectToQuad({ x: 0.1, y: 0.1, w: 0.8, h: 0.8 });
+  const q2 = rectToQuad({ x: 0.11, y: 0.11, w: 0.8, h: 0.8 });
+  const smoothed = smoothDocumentQuad(q1, q2, 0.5);
+  assert.ok(Math.abs(smoothed[0].x - 0.105) < 1e-6);
 
+  assert.equal(isQuadStable(q1, q2, 0.02), true);
+  const qFar = rectToQuad({ x: 0.15, y: 0.1, w: 0.8, h: 0.8 });
+  assert.equal(isQuadStable(q1, qFar, 0.02), false);
+
+  const tightened = insetQuad(q1, 0.01);
+  assert.ok(tightened[0].x > q1[0].x);
+  assert.ok(tightened[2].x < q1[2].x);
+
+  assert.equal(isReasonableDocumentQuad(q1), true);
+  const tinyQuad = rectToQuad({ x: 0.4, y: 0.4, w: 0.05, h: 0.05 });
+  assert.equal(isReasonableDocumentQuad(tinyQuad), false);
+
+  // 16:9 video preview (1920x1080) remapped into 4:3 sensor photo (4000x3000)
+  const remapped = remapVideoQuadToPhoto(q1, 1920, 1080, 4000, 3000);
+  assert.ok(Math.abs(remapped[0].x - 0.1) < 1e-6);
+  assert.ok(remapped[0].y > 0.1);
+  assert.ok(remapped[2].y < 0.9);
+});

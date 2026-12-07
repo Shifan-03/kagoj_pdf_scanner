@@ -1,6 +1,3 @@
-import { buildPdfFromImages } from './pdfEngine';
-import type { DocRecord } from '../types/kagoj';
-
 type SampleTheme = 'physics' | 'idcard' | 'assignment' | 'whiteboard';
 
 export function renderSampleNoteDataUrl(theme: SampleTheme, pageNum = 1): string {
@@ -277,59 +274,4 @@ export function renderCameraCaptureSampleDataUrl(
 
   ctx.restore();
   return canvas.toDataURL('image/jpeg', 0.88);
-}
-
-export async function createSeedDocuments(): Promise<DocRecord[]> {
-  const now = Date.now();
-
-  const phys1 = renderSampleNoteDataUrl('physics', 1);
-  const phys2 = renderSampleNoteDataUrl('physics', 2);
-  const phys3 = renderSampleNoteDataUrl('physics', 3);
-  const physPdf = await buildPdfFromImages([phys1, phys2, phys3], { title: 'Physics notes' });
-
-  const id1 = renderSampleNoteDataUrl('idcard', 1);
-  const idPdf = await buildPdfFromImages([id1], { title: 'ID card' });
-
-  const ass1 = renderSampleNoteDataUrl('assignment', 1);
-  const ass2 = renderSampleNoteDataUrl('assignment', 2);
-  const assPdf = await buildPdfFromImages([ass1, ass2], { title: 'Assignment 3' });
-
-  return [
-    {
-      id: 'seed-physics',
-      title: 'Physics notes.pdf',
-      createdAt: now - 1000 * 60 * 35,
-      updatedAt: now - 1000 * 60 * 35,
-      pageCount: 3,
-      sizeBytes: physPdf.byteLength,
-      accentColor: '#5CC8FF',
-      isLocked: false,
-      pageThumbnails: [phys1, phys2, phys3],
-      pdfBytes: physPdf,
-    },
-    {
-      id: 'seed-id-card',
-      title: 'ID card.pdf',
-      createdAt: now - 1000 * 60 * 60 * 5,
-      updatedAt: now - 1000 * 60 * 60 * 5,
-      pageCount: 1,
-      sizeBytes: idPdf.byteLength,
-      accentColor: '#FF9A4D',
-      isLocked: false,
-      pageThumbnails: [id1],
-      pdfBytes: idPdf,
-    },
-    {
-      id: 'seed-assignment-3',
-      title: 'Assignment 3.pdf',
-      createdAt: now - 1000 * 60 * 60 * 24,
-      updatedAt: now - 1000 * 60 * 60 * 24,
-      pageCount: 2,
-      sizeBytes: assPdf.byteLength,
-      accentColor: '#C6FF3D',
-      isLocked: false,
-      pageThumbnails: [ass1, ass2],
-      pdfBytes: assPdf,
-    },
-  ];
 }

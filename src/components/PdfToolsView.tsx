@@ -3,11 +3,14 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpDown,
+  Camera,
   Check,
+  FolderOpen,
   GraduationCap,
   Layers,
   Lock,
   Minimize2,
+  Sliders,
   Sparkles,
   Split,
   Trash2,
@@ -46,6 +49,8 @@ interface PdfToolsViewProps {
   onAddDoc: (doc: DocRecord) => void;
   onUpdateDoc: (doc: DocRecord) => void;
   onOpenViewer: (doc: DocRecord) => void;
+  onFilterDoc?: (doc: DocRecord) => void;
+  onOpenScan?: () => void;
   onShowToast: (msg: string) => void;
 }
 
@@ -60,6 +65,8 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
   onAddDoc,
   onUpdateDoc,
   onOpenViewer,
+  onFilterDoc,
+  onOpenScan,
   onShowToast,
 }) => {
   const t = COPY[lang];
@@ -145,7 +152,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
           updatedAt: Date.now(),
           pageCount: count,
           sizeBytes: buf.byteLength,
-          accentColor: tokens.sky,
+          accentColor: tokens.accent,
           isLocked: false,
           pageThumbnails,
           pdfBytes: buf,
@@ -161,13 +168,13 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
     }
   };
 
-  const toolTabs: Array<{ id: ToolType; label: string; color: string; Icon: React.ElementType }> = [
-    { id: 'merge', label: t.toolMergeTitle, color: tokens.sky, Icon: Layers },
-    { id: 'split', label: t.toolSplitTitle, color: tokens.orange, Icon: Split },
-    { id: 'compress', label: t.toolCompressTitle, color: tokens.violet, Icon: Minimize2 },
-    { id: 'cover', label: t.toolCoverTitle, color: tokens.sun, Icon: GraduationCap },
-    { id: 'reorder', label: lang === 'bn' ? 'পেজ সাজাও' : 'Reorder', color: tokens.lime, Icon: ArrowUpDown },
-    { id: 'lock', label: t.toolLockTitle, color: tokens.pink, Icon: Lock },
+  const toolTabs: Array<{ id: ToolType; label: string; Icon: React.ElementType }> = [
+    { id: 'merge', label: t.toolMergeTitle, Icon: Layers },
+    { id: 'split', label: t.toolSplitTitle, Icon: Split },
+    { id: 'compress', label: t.toolCompressTitle, Icon: Minimize2 },
+    { id: 'cover', label: t.toolCoverTitle, Icon: GraduationCap },
+    { id: 'reorder', label: lang === 'bn' ? 'পেজ সাজাও' : 'Reorder', Icon: ArrowUpDown },
+    { id: 'lock', label: t.toolLockTitle, Icon: Lock },
   ];
 
   // Action Handlers
@@ -199,7 +206,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
         updatedAt: Date.now(),
         pageCount,
         sizeBytes: pdfBytes.byteLength,
-        accentColor: tokens.sky,
+        accentColor: tokens.accent,
         isLocked: false,
         pageThumbnails: thumbs,
         pdfBytes,
@@ -238,7 +245,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
           updatedAt: Date.now() + i,
           pageCount: r.pageIndices.length,
           sizeBytes: r.pdfBytes.byteLength,
-          accentColor: tokens.orange,
+          accentColor: tokens.accent,
           isLocked: false,
           pageThumbnails: thumbs,
           pdfBytes: r.pdfBytes,
@@ -297,7 +304,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
           updatedAt: Date.now(),
           pageCount: selectedDoc.pageCount,
           sizeBytes: after,
-          accentColor: tokens.violet,
+          accentColor: tokens.accent,
           isLocked: false,
           pageThumbnails: result.thumbnails,
           pdfBytes: result.pdfBytes,
@@ -355,7 +362,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
           updatedAt: Date.now(),
           pageCount: selectedDoc.pageCount,
           sizeBytes: after,
-          accentColor: tokens.violet,
+          accentColor: tokens.accent,
           isLocked: false,
           pageThumbnails: reencoded,
           pdfBytes: compressedBytes,
@@ -430,10 +437,10 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight" style={{ color: tokens.text }}>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-[-0.02em]" style={{ color: tokens.text }}>
             {t.toolsHeading}
           </h1>
-          <p className="text-xs sm:text-sm" style={{ color: tokens.muted }}>
+          <p className="text-xs sm:text-sm mt-0.5" style={{ color: tokens.muted }}>
             {lang === 'bn'
               ? 'সব PDF টুল ১০০% অফলাইন — ডিভাইসেই প্রসেস হয়।'
               : 'All 6 PDF tools run offline on your device.'}
@@ -441,16 +448,16 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
         </div>
 
         <label
-          className="kagoj-bx kagoj-bx-press h-10 px-4 rounded-full text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+          className="kagoj-bx kagoj-bx-press h-10 px-4 rounded-xl text-xs font-medium inline-flex items-center gap-2 cursor-pointer"
           style={{
-            backgroundColor: tokens.sun,
-            color: '#111111',
+            backgroundColor: tokens.card,
+            color: tokens.text,
             borderColor: tokens.inkBorder,
-            boxShadow: liteMode ? 'none' : `2px 2px 0 ${tokens.shadowColor}`,
+            boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
           }}
         >
-          <Upload size={15} />
-          {lang === 'bn' ? 'বাইরের PDF আনো' : 'Upload PDF'}
+          <Upload size={15} strokeWidth={1.75} style={{ color: tokens.muted }} />
+          <span>{lang === 'bn' ? 'বাইরের PDF আনো' : 'Upload PDF'}</span>
           <input
             type="file"
             accept="application/pdf"
@@ -461,25 +468,29 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
         </label>
       </div>
 
-      {/* Tool Selector Chips */}
+      {/* Tool Selector Tabs */}
       <div className="flex flex-wrap gap-2">
-        {toolTabs.map(({ id, label, color, Icon }) => {
+        {toolTabs.map(({ id, label, Icon }) => {
           const active = activeTool === id;
           return (
             <button
               key={id}
               type="button"
               onClick={() => onSelectTool(id)}
-              className="kagoj-bx kagoj-bx-press h-11 px-4 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              className="kagoj-bx kagoj-bx-press h-10 px-4 rounded-full text-xs sm:text-sm font-medium inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
               style={{
-                backgroundColor: active ? color : tokens.card,
-                color: active ? '#111111' : tokens.text,
-                borderColor: tokens.inkBorder,
-                boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+                backgroundColor: active ? tokens.accent : tokens.card,
+                color: active ? tokens.accentText : tokens.text,
+                borderColor: active ? tokens.accent : tokens.inkBorder,
+                boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
               }}
             >
-              <Icon size={16} strokeWidth={2.4} />
-              {label}
+              <Icon
+                size={15}
+                strokeWidth={1.75}
+                style={{ color: active ? tokens.accentText : tokens.muted }}
+              />
+              <span>{label}</span>
             </button>
           );
         })}
@@ -487,42 +498,122 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
 
       {/* Active Tool Workbench */}
       <div
-        className="kagoj-bx rounded-[26px] p-5 sm:p-6 space-y-5"
+        className="kagoj-bx rounded-xl p-5 sm:p-6 space-y-5"
         style={{
           backgroundColor: tokens.card,
           borderColor: tokens.inkBorder,
-          boxShadow: liteMode ? 'none' : `5px 5px 0 ${tokens.shadowColor}`,
+          boxShadow: liteMode ? 'none' : tokens.ambientShadow,
         }}
       >
+        {/* Empty library state for document-dependent tools */}
+        {docs.length === 0 && activeTool !== 'cover' && (
+          <div className="py-8 text-center space-y-5">
+            <div
+              className="w-12 h-12 mx-auto rounded-xl flex items-center justify-center"
+              style={{ backgroundColor: tokens.iconBg, color: tokens.text }}
+            >
+              <FolderOpen size={22} strokeWidth={1.75} />
+            </div>
+            <div className="space-y-1.5 max-w-md mx-auto">
+              <h2
+                className="text-base sm:text-[17px] font-semibold tracking-[-0.015em]"
+                style={{ color: tokens.text }}
+              >
+                {t.emptyDocsTitle}
+              </h2>
+              <p className="text-xs sm:text-sm leading-relaxed" style={{ color: tokens.muted }}>
+                {t.emptyDocsSub}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              {onOpenScan && (
+                <button
+                  type="button"
+                  onClick={onOpenScan}
+                  className="kagoj-bx kagoj-bx-press h-11 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+                  style={{
+                    backgroundColor: tokens.accent,
+                    color: tokens.accentText,
+                    borderColor: tokens.accent,
+                    boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
+                  }}
+                >
+                  <Camera size={16} strokeWidth={1.75} />
+                  <span>{t.emptyActionScan}</span>
+                </button>
+              )}
+              <label
+                className="kagoj-bx kagoj-bx-press h-11 px-4 rounded-xl text-sm font-medium inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+                style={{
+                  backgroundColor: tokens.cardAlt,
+                  color: tokens.text,
+                  borderColor: tokens.inkBorder,
+                }}
+              >
+                <Upload size={16} strokeWidth={1.75} style={{ color: tokens.muted }} />
+                <span>{lang === 'bn' ? 'PDF আপলোড' : 'Upload PDF'}</span>
+                <input
+                  type="file"
+                  accept="application/pdf"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => handleImportExternalPdf(e.target.files)}
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
         {/* Document picker for single-doc tools */}
-        {activeTool !== 'merge' && activeTool !== 'cover' && (
+        {docs.length > 0 && activeTool !== 'merge' && activeTool !== 'cover' && (
           <div className="space-y-2">
-            <label className="text-xs font-bold uppercase tracking-wider block" style={{ color: tokens.muted }}>
+            <label
+              className="text-xs font-medium uppercase tracking-wider block"
+              style={{ color: tokens.muted }}
+            >
               {lang === 'bn' ? 'ডকুমেন্ট বেছে নাও' : 'Select Document'}
             </label>
-            <select
-              value={selectedDoc?.id ?? ''}
-              onChange={(e) => setSelectedDocId(e.target.value)}
-              className="kagoj-bx w-full h-11 px-4 rounded-full text-sm font-bold cursor-pointer"
-              style={{
-                backgroundColor: tokens.cardAlt,
-                color: tokens.text,
-                borderColor: tokens.inkBorder,
-              }}
-            >
-              {docs.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.title} ({formatPages(d.pageCount, lang)} · {formatBytes(d.sizeBytes, lang)})
-                </option>
-              ))}
-            </select>
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+              <select
+                value={selectedDoc?.id ?? ''}
+                onChange={(e) => setSelectedDocId(e.target.value)}
+                className="kagoj-bx flex-1 min-w-[200px] h-11 px-3.5 rounded-xl text-sm font-medium cursor-pointer"
+                style={{
+                  backgroundColor: tokens.cardAlt,
+                  color: tokens.text,
+                  borderColor: tokens.inkBorder,
+                }}
+              >
+                {docs.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.title} ({formatPages(d.pageCount, lang)} · {formatBytes(d.sizeBytes, lang)})
+                  </option>
+                ))}
+              </select>
+
+              {onFilterDoc && selectedDoc && !selectedDoc.isLocked && (
+                <button
+                  type="button"
+                  onClick={() => onFilterDoc(selectedDoc)}
+                  className="kagoj-bx kagoj-bx-press h-11 px-3.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                  style={{
+                    backgroundColor: tokens.cardAlt,
+                    color: tokens.text,
+                    borderColor: tokens.inkBorder,
+                  }}
+                >
+                  <Sliders size={14} strokeWidth={1.75} style={{ color: tokens.accent }} />
+                  <span>{lang === 'bn' ? 'ফিল্টার ও এডিট' : 'Filter & Edit'}</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
 
         {/* MERGE TOOL */}
-        {activeTool === 'merge' && (
-          <div className="space-y-4">
-            <h2 className="text-xl font-bold">
+        {activeTool === 'merge' && docs.length > 0 && (
+          <div className="space-y-5">
+            <h2 className="text-lg font-semibold tracking-[-0.02em]">
               {t.toolMergeTitle} · {t.toolMergeSub}
             </h2>
             <div className="space-y-2">
@@ -531,10 +622,10 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                 return (
                   <label
                     key={doc.id}
-                    className="kagoj-bx rounded-2xl p-3 flex items-center justify-between gap-3 cursor-pointer"
+                    className="kagoj-bx rounded-xl p-3.5 flex items-center justify-between gap-3 cursor-pointer"
                     style={{
-                      backgroundColor: checked ? tokens.sky + '33' : tokens.cardAlt,
-                      borderColor: tokens.inkBorder,
+                      backgroundColor: checked ? tokens.accentSoft : tokens.cardAlt,
+                      borderColor: checked ? tokens.accentBorder : tokens.inkBorder,
                     }}
                   >
                     <div className="flex items-center gap-3 min-w-0">
@@ -545,9 +636,9 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                           if (e.target.checked) setMergeIds((prev) => [...prev, doc.id]);
                           else setMergeIds((prev) => prev.filter((id) => id !== doc.id));
                         }}
-                        className="w-5 h-5 accent-[#111111]"
+                        className="w-4 h-4 rounded accent-emerald-600"
                       />
-                      <span className="font-bold text-sm truncate">{doc.title}</span>
+                      <span className="font-medium text-sm truncate">{doc.title}</span>
                     </div>
                     <span className="text-xs tabular-nums shrink-0" style={{ color: tokens.muted }}>
                       {formatPages(doc.pageCount, lang)}
@@ -557,13 +648,15 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
               })}
             </div>
 
-            <label className="block space-y-1">
-              <span className="text-xs font-bold">{lang === 'bn' ? 'নতুন ফাইলের নাম' : 'Output File Name'}</span>
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium" style={{ color: tokens.muted }}>
+                {lang === 'bn' ? 'নতুন ফাইলের নাম' : 'Output File Name'}
+              </span>
               <input
                 type="text"
                 value={mergeName}
                 onChange={(e) => setMergeName(e.target.value)}
-                className="kagoj-bx w-full h-11 px-4 rounded-full text-sm font-medium"
+                className="kagoj-bx w-full h-11 px-3.5 rounded-xl text-sm"
                 style={{ backgroundColor: tokens.cardAlt, color: tokens.text, borderColor: tokens.inkBorder }}
               />
             </label>
@@ -572,35 +665,41 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
               type="button"
               disabled={busy}
               onClick={runMerge}
-              className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              className="kagoj-bx kagoj-bx-press h-11 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
               style={{
-                backgroundColor: tokens.sky,
-                color: '#111111',
-                borderColor: tokens.inkBorder,
-                boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+                backgroundColor: tokens.accent,
+                color: tokens.accentText,
+                borderColor: tokens.accent,
+                boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
               }}
             >
-              <Layers size={17} />
-              {busy ? 'Merging...' : lang === 'bn' ? `মার্জ করো (${mergeIds.length} টি)` : `Merge ${mergeIds.length} PDFs`}
+              <Layers size={16} strokeWidth={1.75} />
+              <span>
+                {busy
+                  ? 'Merging...'
+                  : lang === 'bn'
+                  ? `মার্জ করো (${mergeIds.length} টি)`
+                  : `Merge ${mergeIds.length} PDFs`}
+              </span>
             </button>
           </div>
         )}
 
         {/* SPLIT TOOL */}
         {activeTool === 'split' && selectedDoc && (
-          <div className="space-y-4">
-            <h2 className="text-xl font-bold">
+          <div className="space-y-5">
+            <h2 className="text-lg font-semibold tracking-[-0.02em]">
               {t.toolSplitTitle} · {t.toolSplitSub}
             </h2>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => setSplitMode('range')}
-                className="kagoj-bx h-10 px-4 rounded-full text-xs font-bold cursor-pointer"
+                className="kagoj-bx h-10 px-4 rounded-xl text-xs font-medium cursor-pointer"
                 style={{
-                  backgroundColor: splitMode === 'range' ? tokens.orange : tokens.cardAlt,
-                  color: splitMode === 'range' ? '#111111' : tokens.text,
-                  borderColor: tokens.inkBorder,
+                  backgroundColor: splitMode === 'range' ? tokens.accentSoft : tokens.cardAlt,
+                  color: splitMode === 'range' ? tokens.accent : tokens.text,
+                  borderColor: splitMode === 'range' ? tokens.accentBorder : tokens.inkBorder,
                 }}
               >
                 {lang === 'bn' ? 'পেজ রেঞ্জ (যেমন 1-2)' : 'Page Range (e.g. 1-2)'}
@@ -608,11 +707,11 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSplitMode('single')}
-                className="kagoj-bx h-10 px-4 rounded-full text-xs font-bold cursor-pointer"
+                className="kagoj-bx h-10 px-4 rounded-xl text-xs font-medium cursor-pointer"
                 style={{
-                  backgroundColor: splitMode === 'single' ? tokens.orange : tokens.cardAlt,
-                  color: splitMode === 'single' ? '#111111' : tokens.text,
-                  borderColor: tokens.inkBorder,
+                  backgroundColor: splitMode === 'single' ? tokens.accentSoft : tokens.cardAlt,
+                  color: splitMode === 'single' ? tokens.accent : tokens.text,
+                  borderColor: splitMode === 'single' ? tokens.accentBorder : tokens.inkBorder,
                 }}
               >
                 {lang === 'bn' ? 'প্রতি পেজ আলাদা PDF' : 'Split Into Single Pages'}
@@ -620,8 +719,8 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
             </div>
 
             {splitMode === 'range' && (
-              <label className="block space-y-1">
-                <span className="text-xs font-bold">
+              <label className="block space-y-1.5">
+                <span className="text-xs font-medium" style={{ color: tokens.muted }}>
                   {lang === 'bn'
                     ? `কোন পেজগুলো নেবে? (মোট ${selectedDoc.pageCount} পেজ)`
                     : `Pages to extract (1–${selectedDoc.pageCount})`}
@@ -631,7 +730,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                   value={splitRange}
                   onChange={(e) => setSplitRange(e.target.value)}
                   placeholder="1-2, 4"
-                  className="kagoj-bx w-full h-11 px-4 rounded-full text-sm font-medium"
+                  className="kagoj-bx w-full h-11 px-3.5 rounded-xl text-sm"
                   style={{ backgroundColor: tokens.cardAlt, color: tokens.text, borderColor: tokens.inkBorder }}
                 />
               </label>
@@ -641,49 +740,49 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
               type="button"
               disabled={busy}
               onClick={runSplit}
-              className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              className="kagoj-bx kagoj-bx-press h-11 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
               style={{
-                backgroundColor: tokens.orange,
-                color: '#111111',
-                borderColor: tokens.inkBorder,
-                boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+                backgroundColor: tokens.accent,
+                color: tokens.accentText,
+                borderColor: tokens.accent,
+                boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
               }}
             >
-              <Split size={17} />
-              {busy ? 'Splitting...' : lang === 'bn' ? 'PDF ভাগ করো' : 'Split PDF'}
+              <Split size={16} strokeWidth={1.75} />
+              <span>{busy ? 'Splitting...' : lang === 'bn' ? 'PDF ভাগ করো' : 'Split PDF'}</span>
             </button>
           </div>
         )}
 
         {/* COMPRESS TOOL */}
         {activeTool === 'compress' && selectedDoc && (
-          <div className="space-y-4">
+          <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-xl font-bold">
+              <h2 className="text-lg font-semibold tracking-[-0.02em]">
                 {t.toolCompressTitle} · {t.toolCompressSub}
               </h2>
               <div className="inline-flex gap-1.5">
                 <button
                   type="button"
                   onClick={() => setCompressMode('target')}
-                  className="kagoj-bx h-8 px-3 rounded-full text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  className="kagoj-bx h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
                   style={{
-                    backgroundColor: compressMode === 'target' ? tokens.lime : tokens.cardAlt,
-                    color: compressMode === 'target' ? '#111111' : tokens.text,
-                    borderColor: tokens.inkBorder,
+                    backgroundColor: compressMode === 'target' ? tokens.accentSoft : tokens.cardAlt,
+                    color: compressMode === 'target' ? tokens.accent : tokens.muted,
+                    borderColor: compressMode === 'target' ? tokens.accentBorder : tokens.inkBorder,
                   }}
                 >
-                  <Sparkles size={12} />
-                  {lang === 'bn' ? 'LMS টার্গেট সাইজ' : 'LMS Target Size'}
+                  <Sparkles size={12} strokeWidth={1.75} />
+                  <span>{lang === 'bn' ? 'LMS টার্গেট সাইজ' : 'LMS Target Size'}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setCompressMode('preset')}
-                  className="kagoj-bx h-8 px-3 rounded-full text-[11px] font-bold cursor-pointer"
+                  className="kagoj-bx h-8 px-3 rounded-lg text-xs font-medium cursor-pointer"
                   style={{
-                    backgroundColor: compressMode === 'preset' ? tokens.violet : tokens.cardAlt,
-                    color: compressMode === 'preset' ? '#111111' : tokens.text,
-                    borderColor: tokens.inkBorder,
+                    backgroundColor: compressMode === 'preset' ? tokens.accentSoft : tokens.cardAlt,
+                    color: compressMode === 'preset' ? tokens.accent : tokens.muted,
+                    borderColor: compressMode === 'preset' ? tokens.accentBorder : tokens.inkBorder,
                   }}
                 >
                   {lang === 'bn' ? 'প্রিসেট' : 'Presets'}
@@ -692,13 +791,13 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
             </div>
 
             {compressMode === 'target' ? (
-              <div className="space-y-3">
-                <p className="text-xs font-medium" style={{ color: tokens.muted }}>
+              <div className="space-y-3.5">
+                <p className="text-xs leading-relaxed" style={{ color: tokens.muted }}>
                   {lang === 'bn'
                     ? 'Google Classroom বা Moodle লিমিট অনুযায়ী টার্গেট বেছে নাও — লেখা ঝাপসা না করে অটো অপ্টিমাইজ হবে।'
                     : 'Pick a Google Classroom / Moodle upload limit. Binary search finds the sharpest DPI & JPEG quality that fits.'}
                 </p>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-2.5">
                   {[
                     { mb: 1, label: '< 1 MB', sub: lang === 'bn' ? 'সর্বোচ্চ হালকা' : 'Strict LMS' },
                     { mb: 2, label: '< 2 MB', sub: lang === 'bn' ? 'ক্লাসরুম সেরা' : 'Classroom' },
@@ -710,22 +809,22 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                         key={opt.mb}
                         type="button"
                         onClick={() => setTargetSizeMb(opt.mb)}
-                        className="kagoj-bx py-2.5 px-2 rounded-2xl text-center cursor-pointer transition-transform active:scale-95"
+                        className="kagoj-bx py-3 px-2 rounded-xl text-center cursor-pointer transition-all"
                         style={{
-                          backgroundColor: active ? tokens.violet : tokens.cardAlt,
-                          color: active ? '#111111' : tokens.text,
-                          borderColor: tokens.inkBorder,
+                          backgroundColor: active ? tokens.accentSoft : tokens.cardAlt,
+                          color: active ? tokens.accent : tokens.text,
+                          borderColor: active ? tokens.accentBorder : tokens.inkBorder,
                         }}
                       >
-                        <div className="text-sm font-bold">{opt.label}</div>
-                        <div className="text-[10px] font-semibold opacity-80">{opt.sub}</div>
+                        <div className="text-sm font-semibold tabular-nums">{opt.label}</div>
+                        <div className="text-[11px] mt-0.5 opacity-80">{opt.sub}</div>
                       </button>
                     );
                   })}
                 </div>
 
                 <label className="flex items-center gap-3 pt-1">
-                  <span className="text-xs font-bold shrink-0" style={{ color: tokens.muted }}>
+                  <span className="text-xs font-medium shrink-0" style={{ color: tokens.muted }}>
                     {lang === 'bn' ? 'কাস্টম (MB):' : 'Custom Limit (MB):'}
                   </span>
                   <input
@@ -735,7 +834,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                     step={0.1}
                     value={targetSizeMb}
                     onChange={(e) => setTargetSizeMb(parseFloat(e.target.value) || 1)}
-                    className="kagoj-bx w-28 h-9 px-3 rounded-full text-xs font-bold tabular-nums"
+                    className="kagoj-bx w-28 h-9 px-3 rounded-xl text-xs font-medium tabular-nums"
                     style={{
                       backgroundColor: tokens.cardAlt,
                       color: tokens.text,
@@ -745,26 +844,29 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                 </label>
               </div>
             ) : (
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-2.5">
                 {([
                   { id: 'low', title: lang === 'bn' ? 'বেশি কমপ্রেস' : 'High (Tiny)' },
                   { id: 'medium', title: lang === 'bn' ? 'ব্যালেন্সড' : 'Medium' },
                   { id: 'high', title: lang === 'bn' ? 'হালকা কমপ্রেস' : 'Light (Sharp)' },
-                ] as const).map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => setCompressQuality(p.id)}
-                    className="kagoj-bx h-11 px-2 rounded-full text-xs font-bold cursor-pointer"
-                    style={{
-                      backgroundColor: compressQuality === p.id ? tokens.violet : tokens.cardAlt,
-                      color: compressQuality === p.id ? '#111111' : tokens.text,
-                      borderColor: tokens.inkBorder,
-                    }}
-                  >
-                    {p.title}
-                  </button>
-                ))}
+                ] as const).map((p) => {
+                  const active = compressQuality === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setCompressQuality(p.id)}
+                      className="kagoj-bx h-11 px-2 rounded-xl text-xs font-medium cursor-pointer"
+                      style={{
+                        backgroundColor: active ? tokens.accentSoft : tokens.cardAlt,
+                        color: active ? tokens.accent : tokens.text,
+                        borderColor: active ? tokens.accentBorder : tokens.inkBorder,
+                      }}
+                    >
+                      {p.title}
+                    </button>
+                  );
+                })}
               </div>
             )}
 
@@ -772,41 +874,46 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
               type="button"
               disabled={busy}
               onClick={runCompress}
-              className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              className="kagoj-bx kagoj-bx-press h-11 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
               style={{
-                backgroundColor: tokens.violet,
-                color: '#111111',
-                borderColor: tokens.inkBorder,
-                boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+                backgroundColor: tokens.accent,
+                color: tokens.accentText,
+                borderColor: tokens.accent,
+                boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
               }}
             >
-              <Minimize2 size={17} />
-              {busy
-                ? compressProgress
-                  ? `${lang === 'bn' ? 'অপ্টিমাইজ' : 'Pass'} ${compressProgress.attempt}/${compressProgress.maxAttempts} · ${compressProgress.maxWidth}px (${formatBytes(compressProgress.currentBytes, lang)})`
+              <Minimize2 size={16} strokeWidth={1.75} />
+              <span>
+                {busy
+                  ? compressProgress
+                    ? `${lang === 'bn' ? 'অপ্টিমাইজ' : 'Pass'} ${compressProgress.attempt}/${compressProgress.maxAttempts} · ${compressProgress.maxWidth}px (${formatBytes(compressProgress.currentBytes, lang)})`
+                    : lang === 'bn'
+                    ? 'কমপ্রেস হচ্ছে...'
+                    : 'Optimizing...'
+                  : compressMode === 'target'
+                  ? lang === 'bn'
+                    ? `< ${targetSizeMb} MB-এ ফিট করো`
+                    : `Smart Compress < ${targetSizeMb} MB`
                   : lang === 'bn'
-                  ? 'কমপ্রেস হচ্ছে...'
-                  : 'Optimizing...'
-                : compressMode === 'target'
-                ? lang === 'bn'
-                  ? `< ${targetSizeMb} MB-এ ফিট করো`
-                  : `Smart Compress < ${targetSizeMb} MB`
-                : lang === 'bn'
-                ? 'সাইজ কমাও'
-                : 'Compress Now'}
+                  ? 'সাইজ কমাও'
+                  : 'Compress Now'}
+              </span>
             </button>
 
             {compressResult && (
               <div
-                className="kagoj-bx rounded-[22px] p-4 space-y-2"
+                className="kagoj-bx rounded-xl p-4 space-y-2.5"
                 style={{
-                  backgroundColor: tokens.violet,
-                  color: '#111111',
-                  borderColor: '#111111',
+                  backgroundColor: tokens.accentSoft,
+                  color: tokens.text,
+                  borderColor: tokens.accentBorder,
                 }}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-xs font-bold tracking-wider uppercase">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div
+                    className="text-xs font-semibold tracking-wider uppercase"
+                    style={{ color: tokens.accent }}
+                  >
                     {compressResult.targetMet === false
                       ? lang === 'bn'
                         ? 'সর্বনিম্ন সম্ভব সাইজ'
@@ -814,29 +921,41 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                       : 'COMPRESSED'}
                   </div>
                   {compressResult.summaryLabel && (
-                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white/80 border border-[#111111]">
+                    <span
+                      className="text-[11px] font-medium px-2.5 py-0.5 rounded-full border tabular-nums"
+                      style={{
+                        backgroundColor: tokens.card,
+                        borderColor: tokens.inkBorder,
+                        color: tokens.muted,
+                      }}
+                    >
                       {compressResult.summaryLabel}
                     </span>
                   )}
                 </div>
-                <div className="text-2xl font-bold tracking-tight tabular-nums">
+                <div className="text-2xl font-semibold tracking-[-0.02em] tabular-nums">
                   {formatBytes(compressResult.before, lang)} →{' '}
                   {formatBytes(compressResult.after, lang)}
                 </div>
-                <div className="h-4 rounded-full bg-white border-2 border-[#111111] overflow-hidden">
+                <div
+                  className="h-2 rounded-full overflow-hidden border"
+                  style={{ backgroundColor: tokens.card, borderColor: tokens.inkBorder }}
+                >
                   <div
-                    className="h-full bg-[#111111]"
+                    className="h-full rounded-full"
                     style={{
+                      backgroundColor: tokens.accent,
                       width: `${Math.max(10, Math.min(100, 100 - compressResult.savedPct))}%`,
                     }}
                   />
                 </div>
-                <div className="flex items-center justify-between text-xs font-bold pt-1">
-                  <span>Saved {compressResult.savedPct}%</span>
+                <div className="flex items-center justify-between text-xs font-medium pt-0.5 tabular-nums">
+                  <span style={{ color: tokens.muted }}>Saved {compressResult.savedPct}%</span>
                   <button
                     type="button"
                     onClick={() => onOpenViewer(compressResult.doc)}
-                    className="underline cursor-pointer"
+                    className="font-semibold underline cursor-pointer"
+                    style={{ color: tokens.accent }}
                   >
                     Open compressed PDF →
                   </button>
@@ -849,9 +968,16 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
         {/* COVER PAGE BUILDER TOOL */}
         {activeTool === 'cover' && (
           <div className="space-y-4">
-            <h2 className="text-xl font-bold flex items-center gap-2">
-              <GraduationCap size={22} />
-              {t.toolCoverTitle} · {t.toolCoverSub}
+            <h2 className="text-lg font-semibold tracking-[-0.02em] flex items-center gap-2.5">
+              <span
+                className="w-8 h-8 rounded-lg flex items-center justify-center"
+                style={{ backgroundColor: tokens.iconBg, color: tokens.text }}
+              >
+                <GraduationCap size={18} strokeWidth={1.75} />
+              </span>
+              <span>
+                {t.toolCoverTitle} · {t.toolCoverSub}
+              </span>
             </h2>
             <p className="text-sm leading-relaxed" style={{ color: tokens.muted }}>
               {lang === 'bn'
@@ -862,16 +988,16 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setCoverModalOpen(true)}
-                className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+                className="kagoj-bx kagoj-bx-press h-11 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
                 style={{
-                  backgroundColor: tokens.sun,
-                  color: '#111111',
-                  borderColor: tokens.inkBorder,
-                  boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+                  backgroundColor: tokens.accent,
+                  color: tokens.accentText,
+                  borderColor: tokens.accent,
+                  boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
                 }}
               >
-                <GraduationCap size={18} />
-                {lang === 'bn' ? 'কভার পেজ বানাও' : 'Open Cover Page Builder'}
+                <GraduationCap size={17} strokeWidth={1.75} />
+                <span>{lang === 'bn' ? 'কভার পেজ বানাও' : 'Open Cover Page Builder'}</span>
               </button>
             </div>
           </div>
@@ -879,18 +1005,21 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
 
         {/* REORDER / DELETE PAGES TOOL */}
         {activeTool === 'reorder' && selectedDoc && (
-          <div className="space-y-4">
-            <h2 className="text-xl font-bold">
+          <div className="space-y-5">
+            <h2 className="text-lg font-semibold tracking-[-0.02em]">
               {t.toolReorderTitle} · {t.toolReorderSub}
             </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
               {pageOrder.map((origIdx, pos) => (
                 <div
                   key={`${origIdx}-${pos}`}
-                  className="kagoj-bx rounded-2xl p-2 space-y-2"
+                  className="kagoj-bx rounded-xl p-2.5 space-y-2.5"
                   style={{ backgroundColor: tokens.cardAlt, borderColor: tokens.inkBorder }}
                 >
-                  <div className="h-28 rounded-xl overflow-hidden border border-black/15 bg-white">
+                  <div
+                    className="h-28 rounded-lg overflow-hidden border bg-white"
+                    style={{ borderColor: tokens.inkBorder }}
+                  >
                     {selectedDoc.pageThumbnails[origIdx] && (
                       <img
                         src={selectedDoc.pageThumbnails[origIdx]}
@@ -911,11 +1040,11 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                           return next;
                         })
                       }
-                      className="w-7 h-7 rounded-full flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                      className="w-7 h-7 rounded-lg flex items-center justify-center disabled:opacity-30 cursor-pointer hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
                     >
-                      <ArrowLeft size={14} />
+                      <ArrowLeft size={14} strokeWidth={1.75} />
                     </button>
-                    <span className="text-xs font-bold tabular-nums">p.{origIdx + 1}</span>
+                    <span className="text-xs font-medium tabular-nums">p.{origIdx + 1}</span>
                     <button
                       type="button"
                       disabled={pos === pageOrder.length - 1}
@@ -927,9 +1056,9 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                           return next;
                         })
                       }
-                      className="w-7 h-7 rounded-full flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                      className="w-7 h-7 rounded-lg flex items-center justify-center disabled:opacity-30 cursor-pointer hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
                     >
-                      <ArrowRight size={14} />
+                      <ArrowRight size={14} strokeWidth={1.75} />
                     </button>
                     <button
                       type="button"
@@ -938,9 +1067,9 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                       onClick={() =>
                         setPageOrder((prev) => prev.filter((_, idx) => idx !== pos))
                       }
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-rose-500 disabled:opacity-30 cursor-pointer"
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-red-600 dark:text-red-400 disabled:opacity-30 cursor-pointer hover:bg-red-500/10"
                     >
-                      <Trash2 size={14} />
+                      <Trash2 size={14} strokeWidth={1.75} />
                     </button>
                   </div>
                 </div>
@@ -951,16 +1080,16 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
               type="button"
               disabled={busy}
               onClick={runReorderSave}
-              className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              className="kagoj-bx kagoj-bx-press h-11 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
               style={{
-                backgroundColor: tokens.lime,
-                color: '#111111',
-                borderColor: tokens.inkBorder,
-                boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+                backgroundColor: tokens.accent,
+                color: tokens.accentText,
+                borderColor: tokens.accent,
+                boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
               }}
             >
-              <Check size={17} />
-              {lang === 'bn' ? 'নতুন অর্ডার সেভ করো' : 'Save Page Order'}
+              <Check size={16} strokeWidth={1.75} />
+              <span>{lang === 'bn' ? 'নতুন অর্ডার সেভ করো' : 'Save Page Order'}</span>
             </button>
           </div>
         )}
@@ -968,15 +1097,26 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
         {/* LOCK / UNLOCK TOOL */}
         {activeTool === 'lock' && selectedDoc && (
           <div className="space-y-4">
-            <h2 className="text-xl font-bold flex items-center gap-2">
-              {selectedDoc.isLocked ? <Unlock size={20} /> : <Lock size={20} />}
-              {selectedDoc.isLocked
-                ? lang === 'bn'
-                  ? 'PDF আনলক করো'
-                  : 'Unlock Protected PDF'
-                : lang === 'bn'
-                ? 'পাসওয়ার্ড দিয়ে লক করো'
-                : 'Lock PDF with Password'}
+            <h2 className="text-lg font-semibold tracking-[-0.02em] flex items-center gap-2.5">
+              <span
+                className="w-8 h-8 rounded-lg flex items-center justify-center"
+                style={{ backgroundColor: tokens.iconBg, color: tokens.text }}
+              >
+                {selectedDoc.isLocked ? (
+                  <Unlock size={17} strokeWidth={1.75} />
+                ) : (
+                  <Lock size={17} strokeWidth={1.75} />
+                )}
+              </span>
+              <span>
+                {selectedDoc.isLocked
+                  ? lang === 'bn'
+                    ? 'PDF আনলক করো'
+                    : 'Unlock Protected PDF'
+                  : lang === 'bn'
+                  ? 'পাসওয়ার্ড দিয়ে লক করো'
+                  : 'Lock PDF with Password'}
+              </span>
             </h2>
 
             <div className="space-y-3 max-w-md">
@@ -993,7 +1133,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                     ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৪ অক্ষর)'
                     : 'New password (min 4 chars)'
                 }
-                className="kagoj-bx w-full h-11 px-4 rounded-full text-sm font-medium"
+                className="kagoj-bx w-full h-11 px-3.5 rounded-xl text-sm"
                 style={{ backgroundColor: tokens.cardAlt, color: tokens.text, borderColor: tokens.inkBorder }}
               />
               {!selectedDoc.isLocked && (
@@ -1002,7 +1142,7 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
                   value={pwConfirm}
                   onChange={(e) => setPwConfirm(e.target.value)}
                   placeholder={lang === 'bn' ? 'পাসওয়ার্ড আবার লেখো' : 'Confirm password'}
-                  className="kagoj-bx w-full h-11 px-4 rounded-full text-sm font-medium"
+                  className="kagoj-bx w-full h-11 px-3.5 rounded-xl text-sm"
                   style={{ backgroundColor: tokens.cardAlt, color: tokens.text, borderColor: tokens.inkBorder }}
                 />
               )}
@@ -1010,29 +1150,35 @@ export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
               <button
                 type="button"
                 onClick={runLockToggle}
-                className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+                className="kagoj-bx kagoj-bx-press h-11 px-5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
                 style={{
-                  backgroundColor: tokens.pink,
-                  color: '#111111',
-                  borderColor: tokens.inkBorder,
-                  boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+                  backgroundColor: tokens.accent,
+                  color: tokens.accentText,
+                  borderColor: tokens.accent,
+                  boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
                 }}
               >
-                {selectedDoc.isLocked ? <Unlock size={16} /> : <Lock size={16} />}
-                {selectedDoc.isLocked
-                  ? lang === 'bn'
-                    ? 'আনলক করো'
-                    : 'Unlock PDF'
-                  : lang === 'bn'
-                  ? 'লক সেট করো'
-                  : 'Lock PDF'}
+                {selectedDoc.isLocked ? (
+                  <Unlock size={16} strokeWidth={1.75} />
+                ) : (
+                  <Lock size={16} strokeWidth={1.75} />
+                )}
+                <span>
+                  {selectedDoc.isLocked
+                    ? lang === 'bn'
+                      ? 'আনলক করো'
+                      : 'Unlock PDF'
+                    : lang === 'bn'
+                    ? 'লক সেট করো'
+                    : 'Lock PDF'}
+                </span>
               </button>
             </div>
           </div>
         )}
 
         {errorMsg && (
-          <p role="alert" className="text-sm font-bold text-rose-500">
+          <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">
             {errorMsg}
           </p>
         )}

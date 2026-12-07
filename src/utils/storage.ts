@@ -2,6 +2,7 @@ import { createStore, del, entries, get, keys, set, setMany, type UseStore } fro
 import type { AppSettings, DocRecord, ScannedPage } from '../types/kagoj';
 
 const SETTINGS_KEY = 'kagoj_settings_v1';
+const THEME_KEY = 'kagoj_theme';
 const MIGRATION_FLAG_KEY = 'kagoj_idb_migrated_v2';
 const LEGACY_DOC_LS_KEYS = ['kagoj_docs_v1', 'kagoj_documents', 'kagoj_saved_docs'];
 const LEGACY_IDB_NAME = 'kagoj_offline_db';
@@ -9,7 +10,7 @@ const LEGACY_IDB_STORE = 'documents';
 const SCAN_HISTORY_KEY = 'active_scan_draft';
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  darkMode: false,
+  darkMode: true,
   palette: 'kagojLime',
   lang: 'en',
   liteMode: false,
@@ -17,6 +18,18 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultQuality: 'medium',
   hasSeenOnboarding: false,
 };
+
+function resolveInitialDarkMode(): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const theme = window.localStorage.getItem(THEME_KEY) || 'dark';
+      return theme !== 'light';
+    }
+  } catch {
+    // Ignore restricted localStorage access
+  }
+  return true;
+}
 
 export interface ScanHistoryDraft {
   updatedAt: number;
@@ -28,10 +41,12 @@ export interface ScanHistoryDraft {
 let docsStoreInstance: UseStore | null = null;
 let settingsStoreInstance: UseStore | null = null;
 let historyStoreInstance: UseStore | null = null;
+let metaStoreInstance: UseStore | null = null;
 
 // In-memory fallback for environments without IndexedDB (e.g. Node tests, restricted iframes)
 const memoryDocsFallback = new Map<string, DocRecord>();
 const memoryHistoryFallback = new Map<string, ScanHistoryDraft>();
+const memoryMetaFallback = new Map<string, unknown>();
 let memorySettingsCache: AppSettings | null = null;
 
 function hasIndexedDb(): boolean {
@@ -57,6 +72,13 @@ function getHistoryStore(): UseStore {
     historyStoreInstance = createStore('kagoj-history-db', 'history');
   }
   return historyStoreInstance;
+}
+
+function getMetaStore(): UseStore {
+  if (!metaStoreInstance) {
+    metaStoreInstance = createStore('kagoj-meta-db', 'meta');
+  }
+  return metaStoreInstance;
 }
 
 function normalizePdfBytes(raw: unknown): Uint8Array {
@@ -90,7 +112,7 @@ function normalizeDocRecord(raw: Partial<DocRecord> & { id: string }): DocRecord
     updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : Date.now(),
     pageCount: typeof raw.pageCount === 'number' ? raw.pageCount : raw.pageThumbnails?.length ?? 1,
     sizeBytes: typeof raw.sizeBytes === 'number' ? raw.sizeBytes : pdfBytes.byteLength,
-    accentColor: raw.accentColor || '#C6FF3D',
+    accentColor: raw.accentColor || '#059669',
     isLocked: Boolean(raw.isLocked),
     passwordHash: raw.passwordHash,
     pageThumbnails: Array.isArray(raw.pageThumbnails) ? raw.pageThumbnails : [],
@@ -104,11 +126,12 @@ function normalizeDocRecord(raw: Partial<DocRecord> & { id: string }): DocRecord
  */
 export function loadSettings(): AppSettings {
   if (memorySettingsCache) return memorySettingsCache;
+  const darkMode = resolveInitialDarkMode();
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const raw = window.localStorage.getItem(SETTINGS_KEY);
       if (raw) {
-        const parsed = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+        const parsed = { ...DEFAULT_SETTINGS, ...JSON.parse(raw), darkMode };
         memorySettingsCache = parsed;
         return parsed;
       }
@@ -116,19 +139,20 @@ export function loadSettings(): AppSettings {
   } catch {
     // Ignore restricted localStorage access
   }
-  return DEFAULT_SETTINGS;
+  return { ...DEFAULT_SETTINGS, darkMode };
 }
 
 export async function loadSettingsFromDb(): Promise<AppSettings> {
   if (!hasIndexedDb()) return loadSettings();
+  const darkMode = resolveInitialDarkMode();
   try {
     const stored = await get<AppSettings>(SETTINGS_KEY, getSettingsStore());
     if (stored) {
-      const merged = { ...DEFAULT_SETTINGS, ...stored };
+      const merged = { ...DEFAULT_SETTINGS, ...stored, darkMode };
       memorySettingsCache = merged;
       return merged;
     }
-    const fallback = loadSettings();
+    const fallback = { ...loadSettings(), darkMode };
     await set(SETTINGS_KEY, fallback, getSettingsStore());
     return fallback;
   } catch {
@@ -145,6 +169,7 @@ export function saveSettings(settings: AppSettings): void {
   }
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(THEME_KEY, settings.darkMode ? 'dark' : 'light');
       window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     }
   } catch {
@@ -234,7 +259,6 @@ function readAndPurgeLegacyLocalStorageDocs(): DocRecord[] {
 
 export async function loadDocumentsFromDb(): Promise<DocRecord[] | null> {
   if (!hasIndexedDb()) {
-    if (memoryDocsFallback.size === 0) return null;
     return Array.from(memoryDocsFallback.values()).map(normalizeDocRecord);
   }
 
@@ -352,5 +376,43 @@ export async function clearScanHistoryDraft(): Promise<void> {
     await del(SCAN_HISTORY_KEY, getHistoryStore());
   } catch {
     // Ignore
+  }
+}
+
+export interface DeviceIdentityRecord {
+  deviceHash: string;
+  createdAt: number;
+  registeredOnServer: boolean;
+}
+
+export interface TelemetryCachedCounts {
+  totalUniqueUsers: number;
+  totalVisits: number;
+  updatedAt: number;
+}
+
+export async function getMetaValue<T>(key: string): Promise<T | null> {
+  if (!hasIndexedDb()) {
+    return (memoryMetaFallback.get(key) as T | undefined) ?? null;
+  }
+  try {
+    const val = await get<T>(key, getMetaStore());
+    if (typeof val !== 'undefined') {
+      memoryMetaFallback.set(key, val);
+      return val;
+    }
+    return (memoryMetaFallback.get(key) as T | undefined) ?? null;
+  } catch {
+    return (memoryMetaFallback.get(key) as T | undefined) ?? null;
+  }
+}
+
+export async function setMetaValue<T>(key: string, value: T): Promise<void> {
+  memoryMetaFallback.set(key, value);
+  if (!hasIndexedDb()) return;
+  try {
+    await set(key, value, getMetaStore());
+  } catch {
+    // Ignore IDB errors in restricted/private mode
   }
 }

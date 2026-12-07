@@ -5,32 +5,237 @@
 @layer base {
   html,
   body {
-    font-family: 'Space Grotesk', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
+    font-family:
+      'Noto Sans Bengali',
+      'Hind Siliguri',
+      -apple-system,
+      BlinkMacSystemFont,
+      'Inter',
+      system-ui,
+      sans-serif;
+    line-height: 1.65;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Generous vertical rhythm so Bengali vowel signs (ু, ূ, ৃ, ো, ৌ) and conjuncts (্র, ্য) never clip */
+  h1,
+  h2,
+  h3,
+  h4 {
+    line-height: 1.38;
+    padding-top: 0.125rem;
+    padding-bottom: 0.125rem;
+  }
+
+  p,
+  li {
+    line-height: 1.65;
+  }
+
+  button,
+  a,
+  [role="status"],
+  label {
+    line-height: 1.6;
+  }
+
+  /* Expand CSS background-clip paint box so Bengali descenders on gradient headlines never clip */
+  .bg-clip-text {
+    display: inline-block;
+    line-height: 1.4;
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+    margin-top: -0.375rem;
+    margin-bottom: -0.375rem;
+  }
+
+  button,
+  a,
+  [role="button"],
+  [role="menuitem"],
+  [role="switch"],
+  select,
+  summary {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
   }
 
   button:focus-visible,
   a:focus-visible,
   input:focus-visible,
-  select:focus-visible {
-    outline: 3px solid #FF5FA2;
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #059669;
+    outline-offset: 2px;
+  }
+
+  .dark button:focus-visible,
+  .dark a:focus-visible,
+  .dark input:focus-visible,
+  .dark select:focus-visible,
+  .dark textarea:focus-visible {
+    outline: 2px solid #10B981;
     outline-offset: 2px;
   }
 }
 
-.kagoj-dots {
-  background-size: 18px 18px;
-}
-
 .kagoj-bx {
-  border-width: 2.5px;
+  border-width: 1px;
   border-style: solid;
-  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .kagoj-bx-press:active {
-  transform: translate(2px, 2px);
+  transform: scale(0.96);
+}
+
+.apple-tactile {
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .apple-tactile:hover {
+    transform: translateY(-1px);
+  }
+}
+
+.apple-tactile:active {
+  transform: scale(0.96);
+}
+
+@keyframes kagoj-sheet-up {
+  0% {
+    transform: translateY(26px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.kagoj-sheet-enter {
+  animation: kagoj-sheet-up 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Apple Anodized Silver micro-dot architectural canvas (Light Mode only) */
+.kagoj-silver-dots {
+  background-image: radial-gradient(rgba(15, 23, 42, 0.06) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.dark .kagoj-silver-dots {
+  background-image: none;
+}
+
+/* Atmospheric Light Mode Apple-style multi-stop mesh aura */
+.kagoj-daylight-aurora {
+  background: radial-gradient(
+    ellipse 75% 45% at 50% -5%,
+    rgba(16, 185, 129, 0.16),
+    rgba(14, 165, 233, 0.08) 45%,
+    transparent 75%
+  );
+}
+
+.dark .kagoj-daylight-aurora {
+  display: none;
+}
+
+/* Cursor-follow radial sheen for Bento & document cards */
+.apple-spotlight-card {
+  position: relative;
+}
+
+.apple-spotlight-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: radial-gradient(
+    260px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(16, 185, 129, 0.09),
+    transparent 68%
+  );
+}
+
+.dark .apple-spotlight-card::after {
+  background: radial-gradient(
+    260px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(16, 185, 129, 0.14),
+    transparent 68%
+  );
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .apple-spotlight-card:hover::after {
+    opacity: 1;
+  }
+  :not(.dark) .kagoj-ceramic-hover:hover {
+    border-color: rgba(15, 23, 42, 0.14) !important;
+  }
+}
+
+/* Optical scan-line sweep inside the Live Document Preview Stage */
+@keyframes kagoj-scan-sweep {
+  0% {
+    transform: translateY(-12%);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(215px);
+    opacity: 0;
+  }
+}
+
+.kagoj-scan-line {
+  animation: kagoj-scan-sweep 4.4s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kagoj-bx,
+  .apple-tactile,
+  .apple-spotlight-card::after {
+    transition: none;
+  }
+  .kagoj-bx-press:active,
+  .apple-tactile:hover,
+  .apple-tactile:active {
+    transform: none;
+  }
+  .kagoj-scan-line,
+  .kagoj-sheet-enter {
+    animation: none;
+  }
+  .kagoj-scan-line {
+    opacity: 0;
+  }
 }
 
 @keyframes kagoj-shimmer {

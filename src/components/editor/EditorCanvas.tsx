@@ -174,7 +174,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 
   return (
     <div
-      className="kagoj-bx relative rounded-[20px] p-2 sm:p-3 flex items-center justify-center flex-1 min-h-[190px] overflow-hidden md:flex-none md:h-[380px]"
+      className="kagoj-bx relative rounded-xl p-2.5 sm:p-3 flex items-center justify-center flex-1 min-h-[190px] overflow-hidden md:flex-none md:h-[380px]"
       style={{
         backgroundColor: tokens.card,
         borderColor: tokens.inkBorder,
@@ -211,13 +211,13 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
           >
             <div
               ref={splitStageRef}
-              className="relative inline-flex items-center justify-center max-h-full max-w-full rounded-xl overflow-hidden border border-black/15"
+              className="relative inline-flex items-center justify-center max-h-full max-w-full rounded-lg overflow-hidden border"
               style={{
+                borderColor: tokens.inkBorder,
                 transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-                transition: dragRef.current ? 'none' : 'transform 140ms ease-out',
+                transition: dragRef.current ? 'none' : 'transform 150ms cubic-bezier(0.16, 1, 0.3, 1)',
               }}
             >
-              {/* After layer (60fps synchronous canvas when proxy is loaded, fallback img otherwise) */}
               {proxyReady ? (
                 <canvas
                   ref={previewCanvasRef}
@@ -246,21 +246,19 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     }}
                   />
 
-                  {/* Before / After corner labels */}
                   <span
-                    className="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-bold pointer-events-none"
-                    style={{ backgroundColor: 'rgba(17,17,17,0.82)', color: '#FFFFFF' }}
+                    className="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-medium pointer-events-none backdrop-blur-md"
+                    style={{ backgroundColor: 'rgba(10, 12, 16, 0.78)', color: '#FFFFFF' }}
                   >
                     {t.splitBefore}
                   </span>
                   <span
-                    className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-bold pointer-events-none"
-                    style={{ backgroundColor: tokens.lime, color: '#111111' }}
+                    className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-semibold pointer-events-none"
+                    style={{ backgroundColor: tokens.accent, color: tokens.accentText }}
                   >
                     {t.splitAfter}
                   </span>
 
-                  {/* Interactive draggable divider */}
                   <div
                     role="slider"
                     aria-label="Before and after comparison divider"
@@ -280,18 +278,18 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     style={{ left: `${splitPos}%` }}
                   >
                     <div
-                      className="w-[2.5px] h-full shadow-sm"
-                      style={{ backgroundColor: '#FFFFFF', boxShadow: '0 0 0 1px #111111' }}
+                      className="w-[2px] h-full shadow-sm"
+                      style={{ backgroundColor: '#FFFFFF', boxShadow: '0 0 0 1px rgba(0,0,0,0.3)' }}
                     />
                     <div
-                      className="kagoj-bx absolute w-8 h-8 rounded-full flex items-center justify-center shadow-md"
+                      className="kagoj-bx absolute w-7 h-7 rounded-full flex items-center justify-center shadow-md"
                       style={{
-                        backgroundColor: tokens.lime,
-                        color: '#111111',
-                        borderColor: '#111111',
+                        backgroundColor: tokens.accent,
+                        color: tokens.accentText,
+                        borderColor: '#FFFFFF',
                       }}
                     >
-                      <MoveHorizontal size={15} strokeWidth={2.5} />
+                      <MoveHorizontal size={14} strokeWidth={1.75} />
                     </div>
                   </div>
                 </>
@@ -300,18 +298,22 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
           </div>
         ))}
 
-      {/* Top-Left: Auto-crop / Magic Pro confirmation badge */}
+      {/* Top-Left: Auto-crop / Magic Pro confirmation */}
       {activePage && !cropModeActive && (
-        <div className="absolute top-2 left-2 sm:top-2.5 sm:left-2.5 flex flex-wrap items-center gap-1.5 pointer-events-none">
+        <div className="absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5 pointer-events-none">
           <div
-            className="kagoj-bx px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1"
+            className="kagoj-bx px-2.5 py-1 rounded-full text-[11px] font-medium inline-flex items-center gap-1 backdrop-blur-md"
             style={{
-              backgroundColor: activePage.autoCropped ? tokens.lime : tokens.cardAlt,
-              color: '#111111',
-              borderColor: '#111111',
+              backgroundColor: tokens.dockGlassBg,
+              color: tokens.text,
+              borderColor: tokens.inkBorder,
             }}
           >
-            <Crop size={11} />
+            <Crop
+              size={11}
+              strokeWidth={1.75}
+              style={{ color: activePage.autoCropped ? tokens.accent : tokens.muted }}
+            />
             <span>
               {activePage.autoCropped
                 ? lang === 'bn'
@@ -323,14 +325,14 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 
           {autoEnhancedBanner && (
             <div
-              className="kagoj-bx px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1"
+              className="kagoj-bx px-2.5 py-1 rounded-full text-[11px] font-medium inline-flex items-center gap-1 backdrop-blur-md"
               style={{
-                backgroundColor: tokens.sky,
-                color: '#111111',
-                borderColor: '#111111',
+                backgroundColor: tokens.accentSoft,
+                color: tokens.accent,
+                borderColor: tokens.accentBorder,
               }}
             >
-              <Sparkles size={11} />
+              <Sparkles size={11} strokeWidth={1.75} />
               <span>{t.filterMagicPro}</span>
             </div>
           )}
@@ -339,36 +341,36 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 
       {/* Top-Right: Labeled Page Switcher + Delete Page Button */}
       {activePage && !cropModeActive && (
-        <div className="absolute top-2 right-2 sm:top-2.5 sm:right-2.5 flex items-center gap-1.5">
+        <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
           {pageCount > 1 && (
             <div
-              className="kagoj-bx h-8 px-1.5 rounded-full inline-flex items-center gap-1 md:hidden"
+              className="kagoj-bx h-8 px-1.5 rounded-full inline-flex items-center gap-1 md:hidden backdrop-blur-md"
               style={{
-                backgroundColor: tokens.cardAlt,
-                color: '#111111',
-                borderColor: '#111111',
+                backgroundColor: tokens.dockGlassBg,
+                color: tokens.text,
+                borderColor: tokens.inkBorder,
               }}
             >
               <button
                 type="button"
                 onClick={() => onSelectPage(Math.max(0, activeIdx - 1))}
                 disabled={activeIdx === 0}
-                className="h-6 px-1 rounded-full inline-flex items-center gap-0.5 text-[10px] font-bold disabled:opacity-30 cursor-pointer"
+                className="h-6 px-1 rounded-full inline-flex items-center gap-0.5 text-[10px] font-medium disabled:opacity-30 cursor-pointer"
               >
-                <ChevronLeft size={12} />
+                <ChevronLeft size={12} strokeWidth={1.75} />
                 <span>{lang === 'bn' ? 'আগে' : 'Prev'}</span>
               </button>
-              <span className="text-[11px] font-bold tabular-nums px-1">
+              <span className="text-[11px] font-medium tabular-nums px-1">
                 {activeIdx + 1}/{pageCount}
               </span>
               <button
                 type="button"
                 onClick={() => onSelectPage(Math.min(pageCount - 1, activeIdx + 1))}
                 disabled={activeIdx === pageCount - 1}
-                className="h-6 px-1 rounded-full inline-flex items-center gap-0.5 text-[10px] font-bold disabled:opacity-30 cursor-pointer"
+                className="h-6 px-1 rounded-full inline-flex items-center gap-0.5 text-[10px] font-medium disabled:opacity-30 cursor-pointer"
               >
                 <span>{lang === 'bn' ? 'পরে' : 'Next'}</span>
-                <ChevronRight size={12} />
+                <ChevronRight size={12} strokeWidth={1.75} />
               </button>
             </div>
           )}
@@ -376,27 +378,27 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
           <button
             type="button"
             onClick={() => onDeletePage(activeIdx)}
-            className="kagoj-bx kagoj-bx-press h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-[11px] font-bold cursor-pointer"
+            className="kagoj-bx kagoj-bx-press h-8 px-2.5 rounded-full inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer backdrop-blur-md"
             style={{
-              backgroundColor: '#FFF1F2',
-              color: '#E11D48',
-              borderColor: '#111111',
+              backgroundColor: tokens.dangerSoft,
+              color: tokens.danger,
+              borderColor: tokens.inkBorder,
             }}
           >
-            <Trash2 size={13} strokeWidth={2.4} />
+            <Trash2 size={12} strokeWidth={1.75} />
             <span>{t.actionDelete}</span>
           </button>
         </div>
       )}
 
-      {/* Bottom-Left: Labeled Zoom & Reset Controls */}
+      {/* Bottom-Left: Zoom & Reset Controls */}
       {activePage && !cropModeActive && (
         <div
-          className="kagoj-bx absolute bottom-2 left-2 sm:bottom-2.5 sm:left-2.5 h-8 px-2 rounded-full inline-flex items-center gap-1"
+          className="kagoj-bx absolute bottom-2.5 left-2.5 h-8 px-2 rounded-full inline-flex items-center gap-1 backdrop-blur-md"
           style={{
-            backgroundColor: tokens.cardAlt,
-            color: '#111111',
-            borderColor: '#111111',
+            backgroundColor: tokens.dockGlassBg,
+            color: tokens.text,
+            borderColor: tokens.inkBorder,
           }}
         >
           <button
@@ -404,12 +406,12 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
             onClick={() => handleZoomChange(-0.25)}
             disabled={zoom <= 1}
             aria-label="Zoom out"
-            className="h-6 px-1 rounded-full inline-flex items-center gap-0.5 text-[10px] font-bold disabled:opacity-30 cursor-pointer"
+            className="h-6 px-1 rounded-full inline-flex items-center gap-0.5 text-[10px] font-medium disabled:opacity-30 cursor-pointer"
           >
-            <ZoomOut size={12} />
+            <ZoomOut size={12} strokeWidth={1.75} />
             <span>{lang === 'bn' ? 'কম' : 'Out'}</span>
           </button>
-          <span className="text-[10px] sm:text-[11px] font-bold tabular-nums px-0.5">
+          <span className="text-[10px] sm:text-[11px] font-medium tabular-nums px-0.5">
             {Math.round(zoom * 100)}%
           </span>
           <button
@@ -417,39 +419,39 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
             onClick={() => handleZoomChange(0.25)}
             disabled={zoom >= 3}
             aria-label="Zoom in"
-            className="h-6 px-1 rounded-full inline-flex items-center gap-0.5 text-[10px] font-bold disabled:opacity-30 cursor-pointer"
+            className="h-6 px-1 rounded-full inline-flex items-center gap-0.5 text-[10px] font-medium disabled:opacity-30 cursor-pointer"
           >
-            <ZoomIn size={12} />
+            <ZoomIn size={12} strokeWidth={1.75} />
             <span>{lang === 'bn' ? 'জুম' : 'In'}</span>
           </button>
           {zoom > 1 && (
             <button
               type="button"
               onClick={handleResetView}
-              className="h-6 px-1.5 rounded-full inline-flex items-center gap-0.5 text-[10px] font-bold cursor-pointer"
+              className="h-6 px-1.5 rounded-full inline-flex items-center gap-0.5 text-[10px] font-medium cursor-pointer"
             >
-              <RotateCcw size={11} />
+              <RotateCcw size={11} strokeWidth={1.75} />
               <span>{lang === 'bn' ? 'রিসেট' : 'Reset'}</span>
             </button>
           )}
         </div>
       )}
 
-      {/* Bottom-Right: Toggle Interactive Split-Screen Before/After Compare */}
+      {/* Bottom-Right: Split-Screen Before/After Compare */}
       {activePage && !cropModeActive && (
         <button
           type="button"
           aria-pressed={showCompareOriginal}
           onClick={() => onSetShowCompareOriginal((v) => !v)}
-          className="kagoj-bx kagoj-bx-press absolute bottom-2 right-2 sm:bottom-2.5 sm:right-2.5 h-8 px-3 rounded-full text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
+          className="kagoj-bx kagoj-bx-press absolute bottom-2.5 right-2.5 h-8 px-3 rounded-full text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer backdrop-blur-md"
           style={{
-            backgroundColor: showCompareOriginal ? tokens.pink : '#111111',
-            color: showCompareOriginal ? '#111111' : '#FFFFFF',
-            borderColor: tokens.inkBorder,
+            backgroundColor: showCompareOriginal ? tokens.accent : tokens.dockGlassBg,
+            color: showCompareOriginal ? tokens.accentText : tokens.text,
+            borderColor: showCompareOriginal ? tokens.accent : tokens.inkBorder,
           }}
         >
-          <SplitSquareHorizontal size={13} />
-          <span>{showCompareOriginal ? t.splitBefore + ' / ' + t.splitAfter : t.actionCompare}</span>
+          <SplitSquareHorizontal size={13} strokeWidth={1.75} />
+          <span>{showCompareOriginal ? `${t.splitBefore} / ${t.splitAfter}` : t.actionCompare}</span>
         </button>
       )}
     </div>

@@ -9,6 +9,7 @@ import {
   Maximize2,
   Minimize,
   Minimize2,
+  MoreHorizontal,
   Printer,
   ScanText,
   Share2,
@@ -21,6 +22,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { DocRecord, Lang, ToolType } from '../types/kagoj';
+import { triggerHaptic } from '../utils/haptics';
 import { verifyPassword } from '../utils/pdfEngine';
 import { renderPdfPagesToDataUrls } from '../utils/pdfRenderer';
 import { COPY, formatBytes, formatPages, type ThemeTokens } from '../utils/themeTokens';
@@ -31,9 +33,11 @@ interface PdfViewerModalProps {
   liteMode: boolean;
   lang: Lang;
   doc: DocRecord;
+  sharingDocId?: string | null;
   onClose: () => void;
   onDownload: (doc: DocRecord) => void;
   onShare: (doc: DocRecord) => void;
+  onOpenShareOptions?: (doc: DocRecord) => void;
   onJumpToTool: (tool: ToolType, docId: string) => void;
   onFilterDoc?: (doc: DocRecord) => void | Promise<void>;
   onUpdateDoc?: (updated: DocRecord) => void;
@@ -47,9 +51,11 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   liteMode,
   lang,
   doc,
+  sharingDocId,
   onClose,
   onDownload,
   onShare,
+  onOpenShareOptions,
   onJumpToTool,
   onFilterDoc,
   onUpdateDoc,
@@ -64,8 +70,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   const [activePageIdx, setActivePageIdx] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [ocrOpen, setOcrOpen] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
 
-  // Real rendered pages directly decoded from doc.pdfBytes via pdfjs-dist
   const [nativePages, setNativePages] = useState<string[] | null>(null);
   const [nativeLoading, setNativeLoading] = useState(false);
   const [nativeError, setNativeError] = useState<string | null>(null);
@@ -81,10 +87,9 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     setNativeError(null);
   }, [doc.id, doc.isLocked]);
 
-  // Whenever user switches to Native PDF View OR a page thumbnail is missing, decode real doc.pdfBytes
   useEffect(() => {
     if (!unlocked) return;
-    const hasMissingThumbs = doc.pageThumbnails.some((t) => !t);
+    const hasMissingThumbs = doc.pageThumbnails.some((thumb) => !thumb);
     if (viewerMode !== 'pdf' && !hasMissingThumbs) return;
     if (nativePages && nativePages.length > 0) return;
 
@@ -168,19 +173,16 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     return doc.pageThumbnails[idx] || nativePages?.[idx] || null;
   });
 
-  // Smart next-step suggestions tailored to this PDF
   const smartNextActions: Array<{
     id: string;
     label: string;
-    accent: string;
     icon: React.ReactNode;
     onClick: () => void;
   }> = [
     {
       id: 'ocr',
       label: t.actionExtractText,
-      accent: tokens.sky,
-      icon: <ScanText size={13} />,
+      icon: <ScanText size={13} strokeWidth={1.75} />,
       onClick: () => setOcrOpen(true),
     },
     ...(onFilterDoc
@@ -188,8 +190,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
           {
             id: 'filter',
             label: lang === 'bn' ? 'ফিল্টার ও ক্রপ' : 'Filter & Crop',
-            accent: tokens.lime,
-            icon: <Sliders size={13} />,
+            icon: <Sliders size={13} strokeWidth={1.75} />,
             onClick: () => onFilterDoc(doc),
           },
         ]
@@ -204,8 +205,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
           : lang === 'bn'
           ? 'কমপ্রেস করো'
           : 'Compress PDF',
-      accent: tokens.violet,
-      icon: <Minimize2 size={13} />,
+      icon: <Minimize2 size={13} strokeWidth={1.75} />,
       onClick: () => onJumpToTool('compress', doc.id),
     },
     ...(totalPages > 1
@@ -213,15 +213,13 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
           {
             id: 'split',
             label: lang === 'bn' ? 'পেজ আলাদা (Split)' : 'Split Pages',
-            accent: tokens.orange,
-            icon: <Split size={13} />,
+            icon: <Split size={13} strokeWidth={1.75} />,
             onClick: () => onJumpToTool('split', doc.id),
           },
           {
             id: 'reorder',
             label: lang === 'bn' ? 'পেজ সাজাও / মুছো' : 'Reorder / Delete',
-            accent: tokens.sky,
-            icon: <Layers size={13} />,
+            icon: <Layers size={13} strokeWidth={1.75} />,
             onClick: () => onJumpToTool('reorder', doc.id),
           },
         ]
@@ -235,8 +233,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         : lang === 'bn'
         ? 'পাসওয়ার্ড লক দাও'
         : 'Add Password Lock',
-      accent: tokens.pink,
-      icon: <Lock size={13} />,
+      icon: <Lock size={13} strokeWidth={1.75} />,
       onClick: () => onJumpToTool('lock', doc.id),
     },
     ...(onScanMore
@@ -244,8 +241,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
           {
             id: 'scanMore',
             label: lang === 'bn' ? 'নতুন পেজ স্ক্যান' : 'Scan Another PDF',
-            accent: tokens.lime,
-            icon: <Camera size={13} />,
+            icon: <Camera size={13} strokeWidth={1.75} />,
             onClick: onScanMore,
           },
         ]
@@ -257,7 +253,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={`PDF Viewer: ${doc.title}`}
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm ${
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm ${
         isFullView ? 'p-0' : 'p-2 sm:p-5'
       }`}
     >
@@ -265,29 +261,35 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         className={`flex flex-col overflow-hidden w-full ${
           isFullView
             ? 'h-screen w-screen rounded-none'
-            : 'kagoj-bx max-w-5xl h-[92vh] rounded-[28px]'
+            : 'kagoj-bx max-w-5xl h-[92vh] rounded-2xl'
         }`}
         style={{
           backgroundColor: tokens.canvas,
           color: tokens.text,
           borderColor: tokens.inkBorder,
-          boxShadow: isFullView || liteMode ? 'none' : `6px 6px 0 ${tokens.sky}`,
+          boxShadow: isFullView || liteMode ? 'none' : tokens.ambientShadow,
         }}
       >
         {/* Top Bar */}
         <div
-          className="px-3 sm:px-6 py-2.5 sm:py-3 border-b flex items-center justify-between gap-2 sm:gap-3 shrink-0"
-          style={{ backgroundColor: tokens.card, borderColor: tokens.inkBorder }}
+          className="px-3 sm:px-6 pb-2.5 sm:pb-3 border-b flex items-center justify-between gap-2 sm:gap-3 shrink-0"
+          style={{
+            backgroundColor: tokens.card,
+            borderColor: tokens.inkBorder,
+            paddingTop: 'max(0.625rem, env(safe-area-inset-top, 0px))',
+          }}
         >
           <div className="flex-1 min-w-0 flex items-center gap-2.5">
             <span
-              className="w-9 h-9 rounded-full hidden sm:flex items-center justify-center shrink-0 border-2"
-              style={{ backgroundColor: doc.accentColor, color: '#111111', borderColor: '#111111' }}
+              className="w-9 h-9 rounded-lg hidden sm:flex items-center justify-center shrink-0"
+              style={{ backgroundColor: tokens.iconBg, color: tokens.text }}
             >
-              <FileText size={17} strokeWidth={2.4} />
+              <FileText size={17} strokeWidth={1.75} />
             </span>
             <div className="flex-1 min-w-0">
-              <h2 className="text-sm sm:text-lg font-bold truncate whitespace-nowrap">{doc.title}</h2>
+              <h2 className="text-sm sm:text-base font-semibold tracking-[-0.01em] truncate whitespace-nowrap">
+                {doc.title}
+              </h2>
               <p
                 className="text-[11px] sm:text-xs tabular-nums truncate whitespace-nowrap"
                 style={{ color: tokens.muted }}
@@ -303,14 +305,18 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsFullView((v) => !v)}
-                  className="hidden md:inline-flex kagoj-bx h-9 px-3 rounded-full text-xs font-bold items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="hidden md:inline-flex kagoj-bx h-9 px-3 rounded-lg text-xs font-medium items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   style={{
-                    backgroundColor: isFullView ? tokens.sky : tokens.cardAlt,
-                    color: isFullView ? '#111111' : tokens.text,
+                    backgroundColor: tokens.cardAlt,
+                    color: tokens.text,
                     borderColor: tokens.inkBorder,
                   }}
                 >
-                  {isFullView ? <Minimize size={14} /> : <Maximize2 size={14} />}
+                  {isFullView ? (
+                    <Minimize size={14} strokeWidth={1.75} />
+                  ) : (
+                    <Maximize2 size={14} strokeWidth={1.75} />
+                  )}
                   <span>
                     {isFullView
                       ? lang === 'bn'
@@ -325,64 +331,109 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 {onFilterDoc && (
                   <button
                     type="button"
-                    onClick={() => onFilterDoc(doc)}
-                    className="kagoj-bx kagoj-bx-press h-9 px-2.5 sm:px-3 rounded-full text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    onClick={() => {
+                      triggerHaptic(10);
+                      void onFilterDoc(doc);
+                    }}
+                    className="hidden sm:inline-flex kagoj-bx kagoj-bx-press h-9 px-2.5 sm:px-3 rounded-lg text-xs font-medium items-center gap-1.5 cursor-pointer whitespace-nowrap"
                     style={{
-                      backgroundColor: tokens.violet,
-                      color: '#111111',
+                      backgroundColor: tokens.cardAlt,
+                      color: tokens.text,
                       borderColor: tokens.inkBorder,
                     }}
                   >
-                    <Sliders size={14} />
+                    <Sliders size={14} strokeWidth={1.75} />
                     <span>{t.actionFilter}</span>
                   </button>
                 )}
 
                 <button
                   type="button"
-                  onClick={() => setOcrOpen(true)}
-                  className="kagoj-bx kagoj-bx-press h-9 px-2.5 sm:px-3 rounded-full text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setOcrOpen(true);
+                  }}
+                  className="hidden sm:inline-flex kagoj-bx kagoj-bx-press h-9 px-2.5 sm:px-3 rounded-lg text-xs font-medium items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   style={{
-                    backgroundColor: tokens.sky,
-                    color: '#111111',
+                    backgroundColor: tokens.cardAlt,
+                    color: tokens.text,
                     borderColor: tokens.inkBorder,
                   }}
                 >
-                  <ScanText size={14} />
+                  <ScanText size={14} strokeWidth={1.75} />
                   <span>{t.actionExtractText}</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => onDownload(doc)}
-                  className="kagoj-bx kagoj-bx-press h-9 px-2.5 sm:px-3 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    onDownload(doc);
+                  }}
+                  className="hidden sm:inline-flex kagoj-bx kagoj-bx-press h-9 px-3 sm:px-3.5 rounded-lg text-xs font-semibold items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                   style={{
-                    backgroundColor: tokens.lime,
-                    color: '#111111',
-                    borderColor: tokens.inkBorder,
+                    backgroundColor: tokens.accent,
+                    color: tokens.accentText,
+                    borderColor: tokens.accent,
                   }}
                 >
-                  <Download size={14} />
+                  <Download size={14} strokeWidth={1.75} />
                   <span>{t.actionDownload}</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => onShare(doc)}
-                  className="kagoj-bx h-9 px-2.5 sm:px-3 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                  style={{ backgroundColor: tokens.cardAlt, borderColor: tokens.inkBorder }}
+                  disabled={sharingDocId === doc.id}
+                  onClick={() => {
+                    triggerHaptic(10);
+                    onShare(doc);
+                  }}
+                  className="kagoj-bx active:scale-[0.96] transition-transform duration-150 min-h-[40px] sm:min-h-0 sm:h-9 px-2.5 sm:px-3 rounded-xl sm:rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-70"
+                  style={{
+                    backgroundColor: tokens.cardAlt,
+                    color: tokens.text,
+                    borderColor: tokens.inkBorder,
+                  }}
                 >
-                  <Share2 size={14} />
-                  <span>{t.actionShare}</span>
+                  {sharingDocId === doc.id ? (
+                    <Loader2 size={14} strokeWidth={2} className="animate-spin" style={{ color: tokens.accent }} />
+                  ) : (
+                    <Share2 size={14} strokeWidth={1.75} />
+                  )}
+                  <span className="hidden xs:inline sm:inline">
+                    {sharingDocId === doc.id ? t.actionSharing : t.actionShare}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setMobileSheetOpen(true);
+                  }}
+                  aria-label={t.actionMore}
+                  className="sm:hidden kagoj-bx active:scale-[0.96] transition-transform duration-150 min-h-[40px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  style={{
+                    backgroundColor: tokens.accent,
+                    color: tokens.accentText,
+                    borderColor: tokens.accent,
+                  }}
+                >
+                  <MoreHorizontal size={15} strokeWidth={2} />
+                  <span>{lang === 'bn' ? 'আরও' : 'Export'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handlePrint}
-                  className="kagoj-bx h-9 px-3 rounded-full text-xs font-bold hidden sm:inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                  style={{ backgroundColor: tokens.cardAlt, borderColor: tokens.inkBorder }}
+                  className="kagoj-bx h-9 px-3 rounded-lg text-xs font-medium hidden sm:inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  style={{
+                    backgroundColor: tokens.cardAlt,
+                    color: tokens.text,
+                    borderColor: tokens.inkBorder,
+                  }}
                 >
-                  <Printer size={14} />
+                  <Printer size={14} strokeWidth={1.75} />
                   <span>{t.actionPrint}</span>
                 </button>
               </>
@@ -390,11 +441,18 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
             <button
               type="button"
-              onClick={onClose}
-              className="kagoj-bx h-9 px-2.5 sm:px-3 rounded-full text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer hover:opacity-80 whitespace-nowrap"
-              style={{ backgroundColor: tokens.cardAlt, borderColor: tokens.inkBorder }}
+              onClick={() => {
+                triggerHaptic(8);
+                onClose();
+              }}
+              className="kagoj-bx active:scale-[0.96] transition-transform duration-150 min-h-[40px] sm:min-h-0 sm:h-9 px-2.5 sm:px-3 rounded-xl sm:rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-80 whitespace-nowrap"
+              style={{
+                backgroundColor: tokens.cardAlt,
+                color: tokens.text,
+                borderColor: tokens.inkBorder,
+              }}
             >
-              <X size={15} />
+              <X size={15} strokeWidth={1.75} />
               <span>{t.actionClose}</span>
             </button>
           </div>
@@ -404,13 +462,17 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         {!unlocked ? (
           <div className="flex-1 p-8 flex flex-col items-center justify-center text-center space-y-4">
             <div
-              className="w-16 h-16 rounded-full flex items-center justify-center border-2 border-[#111111]"
-              style={{ backgroundColor: tokens.pink, color: '#111111' }}
+              className="w-14 h-14 rounded-2xl flex items-center justify-center border"
+              style={{
+                backgroundColor: tokens.iconBg,
+                color: tokens.text,
+                borderColor: tokens.inkBorder,
+              }}
             >
-              <Lock size={28} />
+              <Lock size={24} strokeWidth={1.75} />
             </div>
             <div className="space-y-1 max-w-sm">
-              <h3 className="text-xl font-bold">
+              <h3 className="text-xl font-semibold tracking-[-0.02em]">
                 {lang === 'bn' ? 'এই PDF-টা লক করা' : 'This PDF is password-locked'}
               </h3>
               <p className="text-sm" style={{ color: tokens.muted }}>
@@ -425,7 +487,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 value={passwordInput}
                 onChange={(e) => setPasswordInput(e.target.value)}
                 placeholder={lang === 'bn' ? 'পাসওয়ার্ড লেখো' : 'Enter password'}
-                className="kagoj-bx w-full h-11 px-4 rounded-full text-sm font-medium"
+                className="kagoj-bx w-full h-11 px-4 rounded-xl text-sm font-normal"
                 style={{
                   backgroundColor: tokens.card,
                   color: tokens.text,
@@ -433,40 +495,42 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 }}
               />
               {pwError && (
-                <p role="alert" className="text-xs font-bold text-rose-500">
+                <p role="alert" className="text-xs font-medium" style={{ color: tokens.danger }}>
                   {pwError}
                 </p>
               )}
               <button
                 type="submit"
-                className="kagoj-bx kagoj-bx-press w-full h-11 rounded-full text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="kagoj-bx kagoj-bx-press w-full h-11 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
                 style={{
-                  backgroundColor: tokens.lime,
-                  color: '#111111',
-                  borderColor: tokens.inkBorder,
+                  backgroundColor: tokens.accent,
+                  color: tokens.accentText,
+                  borderColor: tokens.accent,
                 }}
               >
-                <Unlock size={16} />
-                {lang === 'bn' ? 'আনলক করো' : 'Unlock PDF'}
+                <Unlock size={16} strokeWidth={1.75} />
+                <span>{lang === 'bn' ? 'আনলক করো' : 'Unlock PDF'}</span>
               </button>
             </form>
           </div>
         ) : (
           <div className="flex-1 flex flex-col min-h-0">
-            {/* Sub-Toolbar: Reading Mode Switcher + Zoom + Page Jump */}
+            {/* Sub-Toolbar */}
             <div
               className="px-3 sm:px-6 py-2.5 border-b flex flex-wrap items-center justify-between gap-2 shrink-0"
               style={{ backgroundColor: tokens.cardAlt, borderColor: tokens.inkBorder }}
             >
-              <div className="flex items-center gap-1.5">
+              <div
+                className="inline-flex items-center p-0.5 rounded-lg border"
+                style={{ backgroundColor: tokens.card, borderColor: tokens.inkBorder }}
+              >
                 <button
                   type="button"
                   onClick={() => setViewerMode('scroll')}
-                  className="h-8 px-3 rounded-full text-xs font-bold border-2 cursor-pointer"
+                  className="h-7 px-3 rounded-md text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
                   style={{
-                    backgroundColor: viewerMode === 'scroll' ? tokens.lime : tokens.card,
-                    color: viewerMode === 'scroll' ? '#111111' : tokens.text,
-                    borderColor: tokens.inkBorder,
+                    backgroundColor: viewerMode === 'scroll' ? tokens.accentSoft : 'transparent',
+                    color: viewerMode === 'scroll' ? tokens.accent : tokens.muted,
                   }}
                 >
                   {lang === 'bn' ? `সব পেজ (${totalPages})` : `All Pages (${totalPages})`}
@@ -474,11 +538,10 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setViewerMode('pdf')}
-                  className="h-8 px-3 rounded-full text-xs font-bold border-2 cursor-pointer"
+                  className="h-7 px-3 rounded-md text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
                   style={{
-                    backgroundColor: viewerMode === 'pdf' ? tokens.sky : tokens.card,
-                    color: viewerMode === 'pdf' ? '#111111' : tokens.text,
-                    borderColor: tokens.inkBorder,
+                    backgroundColor: viewerMode === 'pdf' ? tokens.accentSoft : 'transparent',
+                    color: viewerMode === 'pdf' ? tokens.accent : tokens.muted,
                   }}
                 >
                   {lang === 'bn' ? 'PDF ফাইল ভিউ' : 'Native PDF View'}
@@ -493,11 +556,12 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                         key={idx}
                         type="button"
                         onClick={() => jumpToPage(idx)}
-                        className="h-7 min-w-7 px-2 rounded-full text-[11px] font-bold border cursor-pointer shrink-0 tabular-nums"
+                        className="h-7 min-w-7 px-2 rounded-md text-[11px] font-medium border cursor-pointer shrink-0 tabular-nums"
                         style={{
-                          backgroundColor: activePageIdx === idx ? tokens.pink : tokens.card,
-                          color: activePageIdx === idx ? '#111111' : tokens.text,
-                          borderColor: tokens.inkBorder,
+                          backgroundColor: activePageIdx === idx ? tokens.accentSoft : tokens.card,
+                          color: activePageIdx === idx ? tokens.accent : tokens.muted,
+                          borderColor:
+                            activePageIdx === idx ? tokens.accentBorder : tokens.inkBorder,
                         }}
                       >
                         P{idx + 1}
@@ -511,35 +575,48 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                     type="button"
                     onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.15).toFixed(2)))}
                     aria-label="Zoom out"
-                    className="kagoj-bx h-8 px-2 rounded-full inline-flex items-center gap-1 text-[11px] font-bold cursor-pointer"
-                    style={{ backgroundColor: tokens.card, borderColor: tokens.inkBorder }}
+                    className="kagoj-bx h-8 px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: tokens.card,
+                      color: tokens.text,
+                      borderColor: tokens.inkBorder,
+                    }}
                   >
-                    <ZoomOut size={13} />
+                    <ZoomOut size={13} strokeWidth={1.75} />
                     <span>{lang === 'bn' ? 'কম' : 'Out'}</span>
                   </button>
-                  <span className="text-xs font-bold tabular-nums w-11 text-center">
+                  <span className="text-xs font-medium tabular-nums w-11 text-center">
                     {Math.round(zoom * 100)}%
                   </span>
                   <button
                     type="button"
                     onClick={() => setZoom((z) => Math.min(2.0, +(z + 0.15).toFixed(2)))}
                     aria-label="Zoom in"
-                    className="kagoj-bx h-8 px-2 rounded-full inline-flex items-center gap-1 text-[11px] font-bold cursor-pointer"
-                    style={{ backgroundColor: tokens.card, borderColor: tokens.inkBorder }}
+                    className="kagoj-bx h-8 px-2.5 rounded-lg inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer"
+                    style={{
+                      backgroundColor: tokens.card,
+                      color: tokens.text,
+                      borderColor: tokens.inkBorder,
+                    }}
                   >
-                    <ZoomIn size={13} />
+                    <ZoomIn size={13} strokeWidth={1.75} />
                     <span>{lang === 'bn' ? 'জুম' : 'In'}</span>
                   </button>
                 </div>
               </div>
             </div>
 
-            {/* Full-Height Document Reader Canvas */}
+            {/* Reader Canvas */}
             <div className="flex-1 overflow-y-auto p-3 sm:p-6">
               {viewerMode === 'pdf' && nativeLoading && !nativePages ? (
                 <div className="h-full min-h-[340px] flex flex-col items-center justify-center gap-3 text-center">
-                  <Loader2 size={30} className="animate-spin" />
-                  <p className="text-sm font-bold">
+                  <Loader2
+                    size={28}
+                    strokeWidth={1.75}
+                    className="animate-spin"
+                    style={{ color: tokens.accent }}
+                  />
+                  <p className="text-sm font-medium">
                     {lang === 'bn'
                       ? 'আসল PDF ফাইল লোড হচ্ছে...'
                       : 'Rendering native PDF pages...'}
@@ -547,14 +624,18 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 </div>
               ) : viewerMode === 'pdf' && nativeError ? (
                 <div className="h-full min-h-[340px] flex flex-col items-center justify-center gap-3 text-center p-6">
-                  <p role="alert" className="text-sm font-bold text-rose-500">
+                  <p role="alert" className="text-sm font-medium" style={{ color: tokens.danger }}>
                     {nativeError}
                   </p>
                   <button
                     type="button"
                     onClick={() => setViewerMode('scroll')}
-                    className="kagoj-bx h-10 px-4 rounded-full text-xs font-bold cursor-pointer"
-                    style={{ backgroundColor: tokens.lime, color: '#111111', borderColor: tokens.inkBorder }}
+                    className="kagoj-bx h-10 px-4 rounded-lg text-xs font-semibold cursor-pointer"
+                    style={{
+                      backgroundColor: tokens.accent,
+                      color: tokens.accentText,
+                      borderColor: tokens.accent,
+                    }}
                   >
                     {lang === 'bn' ? 'পেজ প্রিভিউতে ফিরে যাও' : 'Back to Page View'}
                   </button>
@@ -563,17 +644,19 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 <div className="flex flex-col items-center gap-6 pb-4">
                   {viewerMode === 'pdf' && (
                     <div
-                      className="kagoj-bx px-3.5 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-2"
+                      className="px-3.5 py-1.5 rounded-full text-xs font-medium inline-flex items-center gap-2 border"
                       style={{
-                        backgroundColor: tokens.sky,
-                        color: '#111111',
-                        borderColor: tokens.inkBorder,
+                        backgroundColor: tokens.accentSoft,
+                        color: tokens.accent,
+                        borderColor: tokens.accentBorder,
                       }}
                     >
-                      <FileText size={13} />
-                      {lang === 'bn'
-                        ? 'আসল PDF ফাইল থেকে সরাসরি রেন্ডার করা ভিউ'
-                        : 'Live decoded from exported .pdf binary'}
+                      <FileText size={13} strokeWidth={1.75} />
+                      <span>
+                        {lang === 'bn'
+                          ? 'আসল PDF ফাইল থেকে সরাসরি রেন্ডার করা ভিউ'
+                          : 'Live decoded from exported .pdf binary'}
+                      </span>
                     </div>
                   )}
 
@@ -587,11 +670,12 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                       className="w-full flex flex-col items-center gap-2"
                     >
                       <div
-                        className="kagoj-bx rounded-[18px] p-2 sm:p-3 bg-white transition-all"
+                        className="kagoj-bx rounded-xl p-2 sm:p-3 bg-white transition-all"
                         style={{
                           width: `min(100%, ${Math.round(680 * zoom)}px)`,
-                          borderColor: activePageIdx === idx ? tokens.lime : tokens.inkBorder,
-                          boxShadow: liteMode ? 'none' : `5px 5px 0 ${tokens.shadowColor}`,
+                          borderColor:
+                            activePageIdx === idx ? tokens.accentBorder : tokens.inkBorder,
+                          boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
                         }}
                       >
                         {thumb ? (
@@ -602,7 +686,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                           />
                         ) : (
                           <div className="py-24 flex flex-col items-center justify-center gap-2 text-sm font-medium text-neutral-600">
-                            <Loader2 size={20} className="animate-spin" />
+                            <Loader2 size={20} strokeWidth={1.75} className="animate-spin" />
                             <span>
                               {lang === 'bn'
                                 ? `পৃষ্ঠা ${idx + 1} লোড হচ্ছে...`
@@ -612,7 +696,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                         )}
                       </div>
                       <span
-                        className="px-3 py-0.5 rounded-full text-[11px] font-bold tabular-nums border"
+                        className="px-3 py-0.5 rounded-full text-[11px] font-medium tabular-nums border"
                         style={{
                           backgroundColor: tokens.card,
                           color: tokens.muted,
@@ -631,36 +715,150 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
 
             {/* Bottom Smart Next-Step Suggestions Bar */}
             <div
-              className="px-3 sm:px-6 py-2.5 border-t flex items-center gap-2 overflow-x-auto shrink-0"
-              style={{ backgroundColor: tokens.card, borderColor: tokens.inkBorder }}
+              className="px-3 sm:px-6 pt-2.5 border-t flex items-center gap-2 overflow-x-auto shrink-0"
+              style={{
+                backgroundColor: tokens.card,
+                borderColor: tokens.inkBorder,
+                paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom, 0px))',
+              }}
             >
               <span
-                className="hidden sm:inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider shrink-0 mr-1"
+                className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider shrink-0 mr-1"
                 style={{ color: tokens.muted }}
               >
-                <Sparkles size={13} />
+                <Sparkles size={13} strokeWidth={1.75} />
                 {lang === 'bn' ? 'সাজেশন:' : 'Next steps:'}
               </span>
               {smartNextActions.map((act) => (
                 <button
                   key={act.id}
                   type="button"
-                  onClick={act.onClick}
-                  className="kagoj-bx kagoj-bx-press h-8 px-3 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    act.onClick();
+                  }}
+                  className="kagoj-bx kagoj-bx-press active:scale-[0.96] transition-transform duration-150 min-h-[36px] sm:h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
                   style={{
-                    backgroundColor: act.accent,
-                    color: '#111111',
+                    backgroundColor: tokens.cardAlt,
+                    color: tokens.text,
                     borderColor: tokens.inkBorder,
                   }}
                 >
                   {act.icon}
-                  {act.label}
+                  <span>{act.label}</span>
                 </button>
               ))}
             </div>
           </div>
         )}
       </div>
+
+      {/* Mobile Export & Actions Glassmorphic Bottom Sheet */}
+      {mobileSheetOpen && unlocked && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={doc.title}
+          onClick={() => setMobileSheetOpen(false)}
+          className="sm:hidden fixed inset-0 z-[55] flex items-end bg-black/50 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`kagoj-bx kagoj-sheet-enter w-full rounded-t-3xl border-t p-4 space-y-3 max-h-[82dvh] overflow-y-auto ${
+              liteMode ? '' : 'backdrop-blur-2xl backdrop-saturate-150'
+            }`}
+            style={{
+              backgroundColor: tokens.glassBg,
+              color: tokens.text,
+              borderColor: tokens.inkBorder,
+              borderTopColor: tokens.specularBorderTop,
+              paddingBottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))',
+            }}
+          >
+            <div
+              className="w-10 h-1.5 rounded-full mx-auto"
+              style={{ backgroundColor: tokens.inkBorder }}
+            />
+            <div className="px-1 pb-2 border-b" style={{ borderColor: tokens.inkBorder }}>
+              <p className="text-sm font-semibold leading-[1.5] truncate">{doc.title}</p>
+              <p className="text-xs leading-[1.5] tabular-nums" style={{ color: tokens.muted }}>
+                {formatPages(totalPages, lang)} · {formatBytes(doc.sizeBytes, lang)}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(12);
+                  setMobileSheetOpen(false);
+                  onDownload(doc);
+                }}
+                className="active:scale-[0.96] transition-transform duration-150 min-h-[48px] px-4 rounded-2xl text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                style={{
+                  backgroundColor: tokens.accent,
+                  color: tokens.accentText,
+                }}
+              >
+                <Download size={15} strokeWidth={1.75} />
+                <span>{t.actionDownload}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(10);
+                  setMobileSheetOpen(false);
+                  handlePrint();
+                }}
+                className="kagoj-bx active:scale-[0.96] transition-transform duration-150 min-h-[48px] px-4 rounded-2xl text-xs font-medium inline-flex items-center justify-center gap-2 cursor-pointer"
+                style={{
+                  backgroundColor: tokens.card,
+                  color: tokens.text,
+                  borderColor: tokens.inkBorder,
+                }}
+              >
+                <Printer size={15} strokeWidth={1.75} style={{ color: tokens.muted }} />
+                <span>{t.actionPrint}</span>
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              {onOpenShareOptions && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setMobileSheetOpen(false);
+                    onOpenShareOptions(doc);
+                  }}
+                  className="active:scale-[0.96] transition-transform duration-150 w-full min-h-[48px] px-3.5 rounded-2xl text-sm font-medium leading-[1.5] flex items-center gap-3 cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-left"
+                >
+                  <span style={{ color: tokens.accent }}>
+                    <Share2 size={15} strokeWidth={1.75} />
+                  </span>
+                  <span>{t.actionShareMore}</span>
+                </button>
+              )}
+              {smartNextActions.map((act) => (
+                <button
+                  key={act.id}
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setMobileSheetOpen(false);
+                    act.onClick();
+                  }}
+                  className="active:scale-[0.96] transition-transform duration-150 w-full min-h-[48px] px-3.5 rounded-2xl text-sm font-medium leading-[1.5] flex items-center gap-3 cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-left"
+                >
+                  <span style={{ color: tokens.accent }}>{act.icon}</span>
+                  <span>{act.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {ocrOpen && (
         <OcrTextModal

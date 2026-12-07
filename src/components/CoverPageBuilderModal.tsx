@@ -120,7 +120,7 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
         updatedAt: Date.now(),
         pageCount,
         sizeBytes: pdfBytes.byteLength,
-        accentColor: tokens.lime,
+        accentColor: tokens.accent,
         isLocked: false,
         pageThumbnails: [coverDataUrl, ...(targetDoc?.pageThumbnails ?? [])],
         pdfBytes,
@@ -151,34 +151,36 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={t.toolCoverTitle}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="kagoj-bx w-full max-w-5xl h-[100dvh] sm:h-[92dvh] sm:rounded-[28px] overflow-hidden flex flex-col"
+        className="kagoj-bx w-full max-w-5xl h-[100dvh] sm:h-[92dvh] sm:rounded-2xl overflow-hidden flex flex-col"
         style={{
           backgroundColor: tokens.canvas,
           color: tokens.text,
           borderColor: tokens.inkBorder,
-          boxShadow: liteMode ? 'none' : `6px 6px 0 ${tokens.lime}`,
+          boxShadow: liteMode ? 'none' : tokens.ambientShadow,
         }}
       >
         {/* Sticky Header */}
         <header
-          className="px-4 sm:px-6 py-3 border-b flex items-center justify-between gap-3 shrink-0"
+          className="px-4 sm:px-6 py-3.5 border-b flex items-center justify-between gap-3 shrink-0"
           style={{ backgroundColor: tokens.card, borderColor: tokens.inkBorder }}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
             <span
-              className="w-9 h-9 rounded-full flex items-center justify-center border-2 border-[#111111] shrink-0"
-              style={{ backgroundColor: tokens.sun, color: '#111111' }}
+              className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+              style={{ backgroundColor: tokens.iconBg, color: tokens.text }}
             >
-              <GraduationCap size={18} strokeWidth={2.4} />
+              <GraduationCap size={18} strokeWidth={1.75} />
             </span>
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-bold truncate">{t.toolCoverTitle}</h2>
-              <p className="text-[11px] font-medium truncate" style={{ color: tokens.muted }}>
+              <h2 className="text-base sm:text-lg font-semibold tracking-[-0.02em] truncate">
+                {t.toolCoverTitle}
+              </h2>
+              <p className="text-xs truncate" style={{ color: tokens.muted }}>
                 {t.toolCoverSub}
               </p>
             </div>
@@ -189,14 +191,18 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
               type="button"
               disabled={busy}
               onClick={handleGenerateAndPrepend}
-              className="kagoj-bx kagoj-bx-press h-10 px-4 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="kagoj-bx kagoj-bx-press h-10 px-4 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
               style={{
-                backgroundColor: tokens.lime,
-                color: '#111111',
-                borderColor: tokens.inkBorder,
+                backgroundColor: tokens.accent,
+                color: tokens.accentText,
+                borderColor: tokens.accent,
               }}
             >
-              {busy ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} strokeWidth={2.8} />}
+              {busy ? (
+                <Loader2 size={15} strokeWidth={1.75} className="animate-spin" />
+              ) : (
+                <Check size={15} strokeWidth={2} />
+              )}
               <span>
                 {targetDocId === 'standalone'
                   ? lang === 'bn'
@@ -211,43 +217,54 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="kagoj-bx h-10 px-3 rounded-full text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-              style={{ backgroundColor: tokens.cardAlt, color: tokens.text, borderColor: tokens.inkBorder }}
+              className="kagoj-bx h-10 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              style={{
+                backgroundColor: tokens.cardAlt,
+                color: tokens.text,
+                borderColor: tokens.inkBorder,
+              }}
             >
-              <X size={15} />
+              <X size={15} strokeWidth={1.75} />
               <span>{t.actionClose}</span>
             </button>
           </div>
         </header>
 
-        {/* Main 2-Column Body: Academic Inputs + Live A4 Canvas Preview */}
+        {/* Main 2-Column Body */}
         <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left: Form */}
           <div className="lg:col-span-7 space-y-4">
             {/* Template + Accent Color */}
             <div
-              className="kagoj-bx rounded-2xl p-3.5 space-y-3"
+              className="kagoj-bx rounded-xl p-4 space-y-3"
               style={{ backgroundColor: tokens.card, borderColor: tokens.inkBorder }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold uppercase tracking-wider" style={{ color: tokens.muted }}>
+                <span
+                  className="text-xs font-semibold uppercase tracking-wider"
+                  style={{ color: tokens.muted }}
+                >
                   {lang === 'bn' ? 'টেমপ্লেট ও রঙ' : 'Template & Accent'}
                 </span>
-                <div className="flex items-center gap-1.5">
-                  {ACCENT_SWATCHES.map((sw) => (
-                    <button
-                      key={sw.color}
-                      type="button"
-                      aria-label={sw.label}
-                      onClick={() => updateField('accentColor', sw.color)}
-                      className="w-6 h-6 rounded-full border-2 cursor-pointer transition-transform"
-                      style={{
-                        backgroundColor: sw.color,
-                        borderColor: form.accentColor === sw.color ? tokens.lime : '#FFFFFF',
-                        transform: form.accentColor === sw.color ? 'scale(1.18)' : 'scale(1)',
-                      }}
-                    />
-                  ))}
+                <div className="flex items-center gap-2">
+                  {ACCENT_SWATCHES.map((sw) => {
+                    const selected = form.accentColor === sw.color;
+                    return (
+                      <button
+                        key={sw.color}
+                        type="button"
+                        aria-label={sw.label}
+                        onClick={() => updateField('accentColor', sw.color)}
+                        className="w-6 h-6 rounded-full border-2 cursor-pointer transition-transform duration-150"
+                        style={{
+                          backgroundColor: sw.color,
+                          borderColor: selected ? tokens.accent : tokens.card,
+                          outline: selected ? `2px solid ${tokens.accent}` : 'none',
+                          transform: selected ? 'scale(1.12)' : 'scale(1)',
+                        }}
+                      />
+                    );
+                  })}
                 </div>
               </div>
 
@@ -259,11 +276,11 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
                       key={tpl.id}
                       type="button"
                       onClick={() => updateField('template', tpl.id)}
-                      className="kagoj-bx h-10 px-2 rounded-full text-xs font-bold cursor-pointer"
+                      className="kagoj-bx h-9 px-2 rounded-lg text-xs font-medium cursor-pointer"
                       style={{
-                        backgroundColor: active ? tokens.lime : tokens.cardAlt,
-                        color: active ? '#111111' : tokens.text,
-                        borderColor: tokens.inkBorder,
+                        backgroundColor: active ? tokens.accentSoft : tokens.cardAlt,
+                        color: active ? tokens.accent : tokens.text,
+                        borderColor: active ? tokens.accentBorder : tokens.inkBorder,
                       }}
                     >
                       {tpl.label}
@@ -275,11 +292,11 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
 
             {/* Target PDF to Prepend */}
             <div
-              className="kagoj-bx rounded-2xl p-3.5 space-y-2"
+              className="kagoj-bx rounded-xl p-4 space-y-2"
               style={{ backgroundColor: tokens.card, borderColor: tokens.inkBorder }}
             >
-              <label className="text-xs font-bold flex items-center gap-1.5">
-                <FilePlus2 size={14} />
+              <label className="text-xs font-medium flex items-center gap-1.5">
+                <FilePlus2 size={14} strokeWidth={1.75} />
                 <span>
                   {lang === 'bn'
                     ? 'কোন PDF-এর সামনে কভার যুক্ত করবে?'
@@ -289,7 +306,7 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
               <select
                 value={targetDocId}
                 onChange={(e) => setTargetDocId(e.target.value)}
-                className="kagoj-bx w-full h-10 px-3 rounded-full text-xs sm:text-sm font-bold cursor-pointer"
+                className="kagoj-bx w-full h-10 px-3 rounded-lg text-xs sm:text-sm font-medium cursor-pointer"
                 style={inputStyle}
               >
                 {unlockedDocs.map((d) => (
@@ -305,78 +322,81 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
 
             {/* Institutional & Course Details */}
             <div
-              className="kagoj-bx rounded-2xl p-4 space-y-3"
+              className="kagoj-bx rounded-xl p-4 sm:p-5 space-y-3"
               style={{ backgroundColor: tokens.card, borderColor: tokens.inkBorder }}
             >
               <label className="block space-y-1">
-                <span className="text-xs font-bold">
+                <span className="text-xs font-medium" style={{ color: tokens.muted }}>
                   {lang === 'bn' ? 'বিশ্ববিদ্যালয় / কলেজের নাম' : 'University / College Name'}
                 </span>
                 <input
                   type="text"
                   value={form.universityName}
                   onChange={(e) => updateField('universityName', e.target.value)}
-                  className="kagoj-bx w-full h-10 px-3 rounded-xl text-sm font-medium"
+                  className="kagoj-bx w-full h-10 px-3 rounded-lg text-sm font-normal"
                   style={inputStyle}
                 />
               </label>
 
               <label className="block space-y-1">
-                <span className="text-xs font-bold">
+                <span className="text-xs font-medium" style={{ color: tokens.muted }}>
                   {lang === 'bn' ? 'বিভাগ (Department)' : 'Department'}
                 </span>
                 <input
                   type="text"
                   value={form.department}
                   onChange={(e) => updateField('department', e.target.value)}
-                  className="kagoj-bx w-full h-10 px-3 rounded-xl text-sm font-medium"
+                  className="kagoj-bx w-full h-10 px-3 rounded-lg text-sm font-normal"
                   style={inputStyle}
                 />
               </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <label className="block space-y-1">
-                  <span className="text-xs font-bold">
+                  <span className="text-xs font-medium" style={{ color: tokens.muted }}>
                     {lang === 'bn' ? 'কোর্স কোড' : 'Course Code'}
                   </span>
                   <input
                     type="text"
                     value={form.courseCode}
                     onChange={(e) => updateField('courseCode', e.target.value)}
-                    className="kagoj-bx w-full h-10 px-3 rounded-xl text-sm font-medium"
+                    className="kagoj-bx w-full h-10 px-3 rounded-lg text-sm font-normal"
                     style={inputStyle}
                   />
                 </label>
                 <label className="block space-y-1 sm:col-span-2">
-                  <span className="text-xs font-bold">
+                  <span className="text-xs font-medium" style={{ color: tokens.muted }}>
                     {lang === 'bn' ? 'কোর্সের নাম' : 'Course Title'}
                   </span>
                   <input
                     type="text"
                     value={form.courseTitle}
                     onChange={(e) => updateField('courseTitle', e.target.value)}
-                    className="kagoj-bx w-full h-10 px-3 rounded-xl text-sm font-medium"
+                    className="kagoj-bx w-full h-10 px-3 rounded-lg text-sm font-normal"
                     style={inputStyle}
                   />
                 </label>
               </div>
 
               <label className="block space-y-1">
-                <span className="text-xs font-bold">
+                <span className="text-xs font-medium" style={{ color: tokens.muted }}>
                   {lang === 'bn' ? 'অ্যাসাইনমেন্টের বিষয়' : 'Assignment Topic'}
                 </span>
                 <input
                   type="text"
                   value={form.assignmentTopic}
                   onChange={(e) => updateField('assignmentTopic', e.target.value)}
-                  className="kagoj-bx w-full h-10 px-3 rounded-xl text-sm font-medium"
+                  className="kagoj-bx w-full h-10 px-3 rounded-lg text-sm font-normal"
                   style={inputStyle}
                 />
               </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div className="space-y-2">
-                  <span className="text-xs font-bold uppercase tracking-wider" style={{ color: tokens.muted }}>
+                  <span
+                    className="text-xs font-semibold uppercase tracking-wider"
+                    style={{ color: tokens.muted }}
+                  >
                     {lang === 'bn' ? 'জমাদানকারী (Submitted By)' : 'Submitted By'}
                   </span>
                   <input
@@ -384,7 +404,7 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
                     placeholder={lang === 'bn' ? 'শিক্ষার্থীর নাম' : 'Student Name'}
                     value={form.submittedByName}
                     onChange={(e) => updateField('submittedByName', e.target.value)}
-                    className="kagoj-bx w-full h-10 px-3 rounded-xl text-sm font-medium"
+                    className="kagoj-bx w-full h-10 px-3 rounded-lg text-sm font-normal"
                     style={inputStyle}
                   />
                   <div className="grid grid-cols-2 gap-2">
@@ -393,7 +413,7 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
                       placeholder="ID / Roll"
                       value={form.studentId}
                       onChange={(e) => updateField('studentId', e.target.value)}
-                      className="kagoj-bx w-full h-10 px-3 rounded-xl text-sm font-medium"
+                      className="kagoj-bx w-full h-10 px-3 rounded-lg text-sm font-normal"
                       style={inputStyle}
                     />
                     <input
@@ -401,14 +421,17 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
                       placeholder="Batch"
                       value={form.batch}
                       onChange={(e) => updateField('batch', e.target.value)}
-                      className="kagoj-bx w-full h-10 px-3 rounded-xl text-sm font-medium"
+                      className="kagoj-bx w-full h-10 px-3 rounded-lg text-sm font-normal"
                       style={inputStyle}
                     />
                   </div>
                 </div>
 
                 <div className="space-y-2">
-                  <span className="text-xs font-bold uppercase tracking-wider" style={{ color: tokens.muted }}>
+                  <span
+                    className="text-xs font-semibold uppercase tracking-wider"
+                    style={{ color: tokens.muted }}
+                  >
                     {lang === 'bn' ? 'শিক্ষকের তথ্য (Submitted To)' : 'Submitted To'}
                   </span>
                   <input
@@ -416,7 +439,7 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
                     placeholder={lang === 'bn' ? 'শিক্ষকের নাম' : 'Teacher Name'}
                     value={form.submittedToName}
                     onChange={(e) => updateField('submittedToName', e.target.value)}
-                    className="kagoj-bx w-full h-10 px-3 rounded-xl text-sm font-medium"
+                    className="kagoj-bx w-full h-10 px-3 rounded-lg text-sm font-normal"
                     style={inputStyle}
                   />
                   <div className="grid grid-cols-2 gap-2">
@@ -425,7 +448,7 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
                       placeholder={lang === 'bn' ? 'পদবি' : 'Designation'}
                       value={form.designation}
                       onChange={(e) => updateField('designation', e.target.value)}
-                      className="kagoj-bx w-full h-10 px-3 rounded-xl text-sm font-medium"
+                      className="kagoj-bx w-full h-10 px-3 rounded-lg text-sm font-normal"
                       style={inputStyle}
                     />
                     <input
@@ -433,7 +456,7 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
                       placeholder={lang === 'bn' ? 'তারিখ' : 'Date'}
                       value={form.submissionDate}
                       onChange={(e) => updateField('submissionDate', e.target.value)}
-                      className="kagoj-bx w-full h-10 px-3 rounded-xl text-sm font-medium"
+                      className="kagoj-bx w-full h-10 px-3 rounded-lg text-sm font-normal"
                       style={inputStyle}
                     />
                   </div>
@@ -442,28 +465,28 @@ export const CoverPageBuilderModal: React.FC<CoverPageBuilderModalProps> = ({
             </div>
 
             {errorMsg && (
-              <p role="alert" className="text-xs font-bold text-rose-500">
+              <p role="alert" className="text-xs font-medium" style={{ color: tokens.danger }}>
                 {errorMsg}
               </p>
             )}
           </div>
 
           {/* Right: Live A4 Preview */}
-          <div className="lg:col-span-5 flex flex-col items-center gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider" style={{ color: tokens.muted }}>
+          <div className="lg:col-span-5 flex flex-col items-center gap-2.5">
+            <span
+              className="text-xs font-semibold uppercase tracking-wider"
+              style={{ color: tokens.muted }}
+            >
               {lang === 'bn' ? 'লাইভ A4 প্রিভিউ' : 'Live A4 Preview'}
             </span>
             <div
-              className="kagoj-bx rounded-2xl p-2 bg-white w-full max-w-[360px]"
+              className="kagoj-bx rounded-xl p-2 bg-white w-full max-w-[360px]"
               style={{
                 borderColor: tokens.inkBorder,
-                boxShadow: liteMode ? 'none' : `5px 5px 0 ${tokens.shadowColor}`,
+                boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
               }}
             >
-              <canvas
-                ref={previewCanvasRef}
-                className="w-full h-auto block rounded-lg"
-              />
+              <canvas ref={previewCanvasRef} className="w-full h-auto block rounded-lg" />
             </div>
           </div>
         </div>

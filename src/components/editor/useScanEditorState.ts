@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CropRect, DocumentQuad, FilterMode, Lang, QualityPreset, ScannedPage } from '../../types/kagoj';
+import type {
+  CropRect,
+  DocRecord,
+  DocumentQuad,
+  FilterMode,
+  Lang,
+  QualityPreset,
+  ScannedPage,
+} from '../../types/kagoj';
 import {
   autoDetectAndProcessToBlob,
   buildRawPreviewProxy,
@@ -17,6 +25,7 @@ import {
   renderSampleNoteDataUrl,
 } from '../../utils/sampleDocs';
 import { clearScanHistoryDraft, saveScanHistoryDraft } from '../../utils/storage';
+import { buildFilteredTitle } from '../../utils/pdfProcessor';
 import { buildAutoNoteTitle, COPY, type ThemeTokens } from '../../utils/themeTokens';
 
 export const DEFAULT_CROP: CropRect = { x: 0, y: 0, w: 1, h: 1 };
@@ -96,15 +105,55 @@ export interface UseScanEditorStateOptions {
   lang: Lang;
   defaultQuality: QualityPreset;
   initialImages?: string[];
+  initialPageMeta?: Array<{ width: number; height: number }>;
+  skipAutoCropOnInit?: boolean;
   initialTitle?: string;
   initialFilter?: FilterMode;
   autoStartCamera?: boolean;
+  canReplaceOriginal?: boolean;
+  sourceTitle?: string;
+  initialSaveMode?: 'copy' | 'replace';
   onSavePdf: (payload: {
     title: string;
     pdfBytes: Uint8Array;
     thumbnails: string[];
     accentColor: string;
+    saveMode: 'copy' | 'replace';
   }) => void;
+}
+
+function buildPreHydratedPages(
+  images: string[] | undefined,
+  filter: FilterMode,
+  meta?: Array<{ width: number; height: number }>
+): ScannedPage[] {
+  if (!images || images.length === 0) return [];
+  const defaults = getFilterPresetDefaults(filter);
+  const stamp = Date.now();
+  return images.map((img, i) => {
+    const w = meta?.[i]?.width ?? 1240;
+    const h = meta?.[i]?.height ?? 1754;
+    return {
+      id: `pg-${stamp}-${i}`,
+      label: `Page ${i + 1}`,
+      originalDataUrl: img,
+      processedDataUrl: img,
+      filter,
+      intensity: defaults.intensity,
+      brightness: defaults.brightness,
+      contrast: defaults.contrast,
+      sharpness: defaults.sharpness,
+      rotation: 0,
+      crop: DEFAULT_CROP,
+      autoCropRect: DEFAULT_CROP,
+      quad: rectToQuad(DEFAULT_CROP),
+      autoQuad: rectToQuad(DEFAULT_CROP),
+      autoCropped: false,
+      paperSizeLabel: classifyPaperSize(w, h).aspectLabel,
+      width: w,
+      height: h,
+    };
+  });
 }
 
 export function useScanEditorState({
@@ -112,18 +161,33 @@ export function useScanEditorState({
   lang,
   defaultQuality,
   initialImages,
+  initialPageMeta,
+  skipAutoCropOnInit = false,
   initialTitle,
   initialFilter = 'magic',
   autoStartCamera = false,
+  sourceTitle,
+  initialSaveMode = 'copy',
   onSavePdf,
 }: UseScanEditorStateOptions) {
-  const [pages, setPages] = useState<ScannedPage[]>([]);
+  const hasSyncInit = Boolean(skipAutoCropOnInit && initialImages && initialImages.length > 0);
+  const hasAsyncInit = Boolean(!skipAutoCropOnInit && initialImages && initialImages.length > 0);
+
+  const [pages, setPages] = useState<ScannedPage[]>(() =>
+    hasSyncInit ? buildPreHydratedPages(initialImages, initialFilter, initialPageMeta) : []
+  );
+  const [isPreparingInitialPages, setIsPreparingInitialPages] = useState<boolean>(hasAsyncInit);
+  const [preparingProgress, setPreparingProgress] = useState<{ done: number; total: number } | null>(
+    () => (hasAsyncInit && initialImages ? { done: 0, total: initialImages.length } : null)
+  );
   const [activeIdx, setActiveIdx] = useState(0);
   const [quality, setQuality] = useState<QualityPreset>(defaultQuality);
-  const [docTitle, setDocTitle] = useState(() => initialTitle || buildAutoNoteTitle());
+  const [docTitle, setDocTitleState] = useState(() => initialTitle || buildAutoNoteTitle());
+  const [saveMode, setSaveModeState] = useState<'copy' | 'replace'>(initialSaveMode);
   const [showCompareOriginal, setShowCompareOriginal] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(Boolean(autoStartCamera));
   const [savingProgress, setSavingProgress] = useState<SavingProgressState | null>(null);
+  const [sharingPdf, setSharingPdf] = useState(false);
   const [applyingAll, setApplyingAll] = useState<SavingProgressState | null>(null);
   const [filterThumbs, setFilterThumbs] = useState<Partial<Record<FilterMode, string>>>({});
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -132,6 +196,30 @@ export function useScanEditorState({
   const [autoEnhancedBanner, setAutoEnhancedBanner] = useState(false);
   const [applyAllToast, setApplyAllToast] = useState<string | null>(null);
   const [activeRawProxy, setActiveRawProxy] = useState<RawPreviewProxy | null>(null);
+
+  const titleManuallyEditedRef = useRef(false);
+  const syncInitializedImagesRef = useRef<string[] | undefined>(
+    hasSyncInit ? initialImages : undefined
+  );
+
+  const setDocTitle = useCallback((nextTitle: string) => {
+    titleManuallyEditedRef.current = true;
+    setDocTitleState(nextTitle);
+  }, []);
+
+  const setSaveMode = useCallback(
+    (nextMode: 'copy' | 'replace') => {
+      setSaveModeState(nextMode);
+      if (!titleManuallyEditedRef.current && sourceTitle) {
+        setDocTitleState(
+          nextMode === 'replace'
+            ? sourceTitle.trim().replace(/\.pdf$/i, '') || 'Document'
+            : buildFilteredTitle(sourceTitle)
+        );
+      }
+    },
+    [sourceTitle]
+  );
 
   // Track all created blob: URLs so superseded previews and unmounted editor state never leak memory.
   const objectUrlsRef = useRef<Set<string>>(new Set());
@@ -182,11 +270,30 @@ export function useScanEditorState({
     return () => window.clearTimeout(timer);
   }, [applyAllToast]);
 
-  // Load initial gallery/PDF images off-main-thread with automatic corner detection & Magic Pro
+  // Load initial gallery/PDF images off-main-thread when auto-detection is needed,
+  // or synchronize immediately without running OpenCV edge detection for already-flat PDF pages.
   useEffect(() => {
     let cancelled = false;
     async function init() {
-      if (!initialImages || initialImages.length === 0) return;
+      if (!initialImages || initialImages.length === 0) {
+        setIsPreparingInitialPages(false);
+        setPreparingProgress(null);
+        return;
+      }
+
+      if (skipAutoCropOnInit) {
+        if (syncInitializedImagesRef.current !== initialImages) {
+          syncInitializedImagesRef.current = initialImages;
+          setPages(buildPreHydratedPages(initialImages, initialFilter, initialPageMeta));
+          setActiveIdx(0);
+        }
+        setIsPreparingInitialPages(false);
+        setPreparingProgress(null);
+        return;
+      }
+
+      setIsPreparingInitialPages(true);
+      setPreparingProgress({ done: 0, total: initialImages.length });
       const built: ScannedPage[] = [];
       const defaults = getFilterPresetDefaults(initialFilter);
 
@@ -222,10 +329,13 @@ export function useScanEditorState({
           width: res.width,
           height: res.height,
         });
+        setPreparingProgress({ done: i + 1, total: initialImages.length });
       }
       if (!cancelled) {
         setPages(built);
         setActiveIdx(0);
+        setIsPreparingInitialPages(false);
+        setPreparingProgress(null);
         if (initialFilter === 'magic') {
           setAutoEnhancedBanner(true);
         }
@@ -235,7 +345,7 @@ export function useScanEditorState({
     return () => {
       cancelled = true;
     };
-  }, [initialImages, initialFilter, createTrackedObjectUrl]);
+  }, [initialImages, initialFilter, initialPageMeta, skipAutoCropOnInit, createTrackedObjectUrl]);
 
   // Build / retrieve cached 900px warped RawPreviewProxy whenever page or geometry changes
   const activeGeoKey = activePage ? buildGeometryKey(activePage) : '';
@@ -551,6 +661,11 @@ export function useScanEditorState({
         brightness?: number;
         contrast?: number;
         sharpness?: number;
+        liveHint?: {
+          quad: DocumentQuad;
+          videoWidth: number;
+          videoHeight: number;
+        };
       } = {}
     ) => {
       const filter = preset.filter ?? SMART_MAGIC_PRESET.filter;
@@ -567,6 +682,13 @@ export function useScanEditorState({
         sharpness,
         rotation: 0,
         maxWidth: 900,
+        fallbackQuad: preset.liveHint?.quad,
+        fallbackVideoSize: preset.liveHint
+          ? {
+              width: preset.liveHint.videoWidth,
+              height: preset.liveHint.videoHeight,
+            }
+          : undefined,
       });
       const previewUrl = createTrackedObjectUrl(res.blob);
       setPages((prev) => {
@@ -687,6 +809,53 @@ export function useScanEditorState({
     [pages, revokeTrackedUrl]
   );
 
+  const compileCurrentPagesToPdf = useCallback(
+    async (withSavingProgress: boolean) => {
+      const trimmed = docTitle.trim();
+      const { jpegQuality, maxWidth } = qualityToJpegScale(quality);
+      const batchResults = await processImageBatch(
+        pages.map((p) => ({
+          sourceDataUrl: p.originalDataUrl,
+          options: {
+            mode: p.filter,
+            intensity: p.intensity ?? 100,
+            brightness: p.brightness,
+            contrast: p.contrast,
+            sharpness: p.sharpness ?? 0,
+            rotation: p.rotation,
+            crop: p.crop,
+            quad: p.quad,
+            maxWidth,
+            quality: jpegQuality,
+          },
+        })),
+        withSavingProgress
+          ? (done, total) => setSavingProgress({ stage: 'filtering', done, total })
+          : undefined
+      );
+
+      const exportImages = batchResults.map((r) => r.dataUrl);
+      const finalName = trimmed.toLowerCase().endsWith('.pdf') ? trimmed : `${trimmed}.pdf`;
+
+      if (withSavingProgress) {
+        setSavingProgress({ stage: 'building', done: 0, total: exportImages.length });
+      }
+      const ocrPages = await extractOcrPagesFromImages(exportImages).catch(() => []);
+      const pdfBytes = await buildPdfFromImages(exportImages, {
+        title: finalName.replace(/\.pdf$/i, ''),
+        ocrPages,
+        onProgress: withSavingProgress
+          ? (done, total) => setSavingProgress({ stage: 'building', done, total })
+          : undefined,
+      });
+
+      const accentPool = [tokens.accent, '#475569', '#0D9488'];
+      const accentColor = accentPool[pages.length % accentPool.length];
+      return { finalName, pdfBytes, exportImages, accentColor };
+    },
+    [pages, docTitle, quality, tokens.accent]
+  );
+
   // Full-resolution pixel pipeline inside Web Worker runs ONLY when exporting/saving
   const handleSavePdf = useCallback(async () => {
     if (pages.length === 0) {
@@ -706,55 +875,72 @@ export function useScanEditorState({
     setSavingProgress({ stage: 'filtering', done: 0, total: pages.length });
 
     try {
-      const { jpegQuality, maxWidth } = qualityToJpegScale(quality);
-      const batchResults = await processImageBatch(
-        pages.map((p) => ({
-          sourceDataUrl: p.originalDataUrl,
-          options: {
-            mode: p.filter,
-            intensity: p.intensity ?? 100,
-            brightness: p.brightness,
-            contrast: p.contrast,
-            sharpness: p.sharpness ?? 0,
-            rotation: p.rotation,
-            crop: p.crop,
-            quad: p.quad,
-            maxWidth,
-            quality: jpegQuality,
-          },
-        })),
-        (done, total) => setSavingProgress({ stage: 'filtering', done, total })
-      );
-
-      const exportImages = batchResults.map((r) => r.dataUrl);
-      const finalName = trimmed.toLowerCase().endsWith('.pdf') ? trimmed : `${trimmed}.pdf`;
-
-      setSavingProgress({ stage: 'building', done: 0, total: exportImages.length });
-      const ocrPages = await extractOcrPagesFromImages(exportImages).catch(() => []);
-      const pdfBytes = await buildPdfFromImages(exportImages, {
-        title: finalName.replace(/\.pdf$/i, ''),
-        ocrPages,
-        onProgress: (done, total) =>
-          setSavingProgress({ stage: 'building', done, total }),
-      });
+      const { finalName, pdfBytes, exportImages, accentColor } =
+        await compileCurrentPagesToPdf(true);
 
       await clearScanHistoryDraft();
-      const accentPool = [tokens.lime, tokens.sky, tokens.violet, tokens.orange, tokens.pink];
       onSavePdf({
         title: finalName,
         pdfBytes,
         thumbnails: exportImages,
-        accentColor: accentPool[pages.length % accentPool.length],
+        accentColor,
+        saveMode,
       });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to build PDF');
     } finally {
       setSavingProgress(null);
     }
-  }, [pages, docTitle, quality, lang, tokens, onSavePdf]);
+  }, [pages.length, docTitle, lang, saveMode, compileCurrentPagesToPdf, onSavePdf]);
+
+  const handleShareCurrentPdf = useCallback(
+    async (onShareDoc: (doc: DocRecord) => Promise<void> | void) => {
+      if (pages.length === 0) {
+        setErrorMsg(
+          lang === 'bn'
+            ? 'আগে অন্তত ১টি ছবি স্ক্যান বা যোগ করো।'
+            : 'Scan or add at least 1 page first.'
+        );
+        return;
+      }
+      const trimmed = docTitle.trim();
+      if (!trimmed) {
+        setErrorMsg(lang === 'bn' ? 'PDF-এর একটি নাম দাও।' : 'Please enter a PDF name.');
+        return;
+      }
+      setErrorMsg(null);
+      setSharingPdf(true);
+
+      try {
+        const { finalName, pdfBytes, exportImages, accentColor } =
+          await compileCurrentPagesToPdf(false);
+        const now = Date.now();
+        const docRecord: DocRecord = {
+          id: `share-${now}`,
+          title: finalName,
+          createdAt: now,
+          updatedAt: now,
+          pageCount: exportImages.length,
+          sizeBytes: pdfBytes.byteLength,
+          accentColor,
+          isLocked: false,
+          pageThumbnails: exportImages,
+          pdfBytes,
+        };
+        await onShareDoc(docRecord);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Failed to prepare PDF for sharing');
+      } finally {
+        setSharingPdf(false);
+      }
+    },
+    [pages.length, docTitle, lang, compileCurrentPagesToPdf]
+  );
 
   return {
     pages,
+    isPreparingInitialPages,
+    preparingProgress,
     activeIdx,
     setActiveIdx,
     activePage,
@@ -763,11 +949,14 @@ export function useScanEditorState({
     setQuality,
     docTitle,
     setDocTitle,
+    saveMode,
+    setSaveMode,
     showCompareOriginal,
     setShowCompareOriginal,
     cameraOpen,
     setCameraOpen,
     savingProgress,
+    sharingPdf,
     applyingAll,
     applyAllToast,
     filterThumbs,
@@ -786,5 +975,6 @@ export function useScanEditorState({
     movePage,
     deletePage,
     handleSavePdf,
+    handleShareCurrentPdf,
   };
 }

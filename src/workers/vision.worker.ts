@@ -9,6 +9,11 @@ import {
   type DetectedDocumentBounds,
   type FilterOptions,
 } from '../utils/imageFilterCore';
+import {
+  insetQuad,
+  isReasonableDocumentQuad,
+  remapVideoQuadToPhoto,
+} from '../utils/documentDetector';
 
 export interface VisionProcessOptions extends FilterOptions {
   rotation: number;
@@ -36,7 +41,13 @@ export type VisionWorkerRequest =
       id: string;
       type: 'detectAndWarp';
       sourceDataUrl: string;
-      options: FilterOptions & { rotation?: number; maxWidth?: number; quality?: number };
+      options: FilterOptions & {
+        rotation?: number;
+        maxWidth?: number;
+        quality?: number;
+        fallbackQuad?: DocumentQuad;
+        fallbackVideoSize?: { width: number; height: number };
+      };
     }
   | {
       id: string;
@@ -176,6 +187,94 @@ function dist(a: Point2D, b: Point2D, w: number, h: number): number {
   return Math.hypot(dx, dy);
 }
 
+function computeMedianIntensity(data: Uint8Array): number {
+  const hist = new Int32Array(256);
+  let total = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    hist[data[i]]++;
+    total++;
+  }
+  const half = total >> 1;
+  let acc = 0;
+  for (let v = 0; v < 256; v++) {
+    acc += hist[v];
+    if (acc >= half) return v;
+  }
+  return 128;
+}
+
+function findBestQuadInBinaryMat(
+  cv: OpenCvModule,
+  binMat: InstanceType<OpenCvModule['Mat']>,
+  width: number,
+  height: number
+): { pts: DocumentQuad; area: number } | null {
+  const contours = new cv.MatVector();
+  const hierarchy = new cv.Mat();
+  const frameArea = width * height;
+  let bestScore = 0;
+  let bestArea = 0;
+  let bestPts: DocumentQuad | null = null;
+
+  try {
+    cv.findContours(binMat, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+    const count = contours.size();
+
+    for (let i = 0; i < count; i++) {
+      const cnt = contours.get(i);
+      const approx = new cv.Mat();
+      try {
+        const area = cv.contourArea(cnt);
+        if (area < frameArea * 0.14 || area > frameArea * 0.96) continue;
+        const peri = cv.arcLength(cnt, true);
+        if (peri <= 0) continue;
+
+        let matched = false;
+        for (const epsFactor of [0.02, 0.03, 0.04]) {
+          cv.approxPolyDP(cnt, approx, epsFactor * peri, true);
+          if (approx.rows === 4 && cv.isContourConvex(approx)) {
+            matched = true;
+            break;
+          }
+        }
+        if (!matched) continue;
+
+        const rawData = approx.data32S;
+        const pts: Point2D[] = [
+          { x: rawData[0] / width, y: rawData[1] / height },
+          { x: rawData[2] / width, y: rawData[3] / height },
+          { x: rawData[4] / width, y: rawData[5] / height },
+          { x: rawData[6] / width, y: rawData[7] / height },
+        ];
+        const ordered = orderQuadPoints(pts);
+        if (!isReasonableDocumentQuad(ordered, 0.14, 0.96)) continue;
+
+        // Penalize bounding boxes touching all 4 image edges simultaneously
+        const borderEps = 0.02;
+        const touchesLeft = Math.min(ordered[0].x, ordered[3].x) < borderEps ? 1 : 0;
+        const touchesRight = Math.max(ordered[1].x, ordered[2].x) > 1 - borderEps ? 1 : 0;
+        const touchesTop = Math.min(ordered[0].y, ordered[1].y) < borderEps ? 1 : 0;
+        const touchesBottom = Math.max(ordered[2].y, ordered[3].y) > 1 - borderEps ? 1 : 0;
+        const borderPenalty = touchesLeft + touchesRight + touchesTop + touchesBottom === 4 ? 0.65 : 1;
+
+        const score = area * borderPenalty;
+        if (score > bestScore) {
+          bestScore = score;
+          bestArea = area;
+          bestPts = ordered;
+        }
+      } finally {
+        cnt.delete();
+        approx.delete();
+      }
+    }
+    return bestPts ? { pts: bestPts, area: bestArea } : null;
+  } finally {
+    contours.delete();
+    hierarchy.delete();
+  }
+}
+
 function detectQuadWithOpenCv(
   cv: OpenCvModule,
   rgbaData: Uint8ClampedArray,
@@ -191,68 +290,43 @@ function detectQuadWithOpenCv(
     height,
   } as ImageData);
   const gray = new cv.Mat();
+  const med = new cv.Mat();
   const blurred = new cv.Mat();
   const edges = new cv.Mat();
   const closed = new cv.Mat();
   const dilated = new cv.Mat();
-  const kernelClose = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(5, 5));
+  const otsuBin = new cv.Mat();
+  const kernelClose = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(7, 7));
   const kernelDilate = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3));
-  const contours = new cv.MatVector();
-  const hierarchy = new cv.Mat();
 
   try {
     cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
-    cv.GaussianBlur(gray, blurred, new cv.Size(5, 5), 0);
+    // Median blur removes ruled lines & pen noise while keeping crisp outer sheet borders
+    cv.medianBlur(gray, med, 5);
+    cv.GaussianBlur(med, blurred, new cv.Size(5, 5), 0);
 
-    // Dynamic Canny thresholds around median intensity
-    cv.Canny(blurred, edges, 45, 135, 3, false);
+    const medLum = computeMedianIntensity(med.data);
+    const lowThresh = Math.max(18, Math.round(medLum * 0.42));
+    const highThresh = Math.min(210, Math.max(lowThresh + 50, Math.round(medLum * 1.15)));
+
+    // Pass 1: Adaptive Canny edge detection
+    cv.Canny(blurred, edges, lowThresh, highThresh, 3, false);
     cv.morphologyEx(edges, closed, cv.MORPH_CLOSE, kernelClose);
     cv.dilate(closed, dilated, kernelDilate);
 
-    cv.findContours(dilated, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+    let best = findBestQuadInBinaryMat(cv, dilated, width, height);
 
-    const frameArea = width * height;
-    let bestArea = 0;
-    let bestPts: Point2D[] | null = null;
-
-    const count = contours.size();
-    for (let i = 0; i < count; i++) {
-      const cnt = contours.get(i);
-      const approx = new cv.Mat();
-      try {
-        const area = cv.contourArea(cnt);
-        if (area < frameArea * 0.16 || area > frameArea * 0.96) continue;
-        const peri = cv.arcLength(cnt, true);
-        if (peri <= 0) continue;
-
-        cv.approxPolyDP(cnt, approx, 0.025 * peri, true);
-        if (approx.rows === 4 && cv.isContourConvex(approx) && area > bestArea) {
-          const rawData = approx.data32S;
-          const pts: Point2D[] = [
-            { x: rawData[0] / width, y: rawData[1] / height },
-            { x: rawData[2] / width, y: rawData[3] / height },
-            { x: rawData[4] / width, y: rawData[5] / height },
-            { x: rawData[6] / width, y: rawData[7] / height },
-          ];
-          const ordered = orderQuadPoints(pts);
-          const topW = dist(ordered[0], ordered[1], width, height);
-          const botW = dist(ordered[3], ordered[2], width, height);
-          const leftH = dist(ordered[0], ordered[3], width, height);
-          const rightH = dist(ordered[1], ordered[2], width, height);
-          if (Math.min(topW, botW, leftH, rightH) >= Math.min(width, height) * 0.2) {
-            bestArea = area;
-            bestPts = ordered;
-          }
-        }
-      } finally {
-        cnt.delete();
-        approx.delete();
-      }
+    // Pass 2: Otsu binary segmentation fallback for soft lighting / low edge contrast
+    if (!best) {
+      cv.threshold(blurred, otsuBin, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
+      cv.morphologyEx(otsuBin, closed, cv.MORPH_CLOSE, kernelClose);
+      best = findBestQuadInBinaryMat(cv, closed, width, height);
     }
 
-    if (bestPts) {
-      const quad = orderQuadPoints(bestPts);
+    if (best) {
+      const quad = best.pts;
       const crop = quadToBoundingCrop(quad);
+      const frameArea = width * height;
       const estW = Math.max(
         dist(quad[0], quad[1], width, height),
         dist(quad[3], quad[2], width, height)
@@ -267,7 +341,7 @@ function detectQuadWithOpenCv(
         quad,
         autoCropped: true,
         ...sizeInfo,
-        confidence: Math.min(1, Math.max(0.55, bestArea / frameArea)),
+        confidence: Math.min(1, Math.max(0.58, best.area / frameArea)),
       };
     }
 
@@ -275,14 +349,14 @@ function detectQuadWithOpenCv(
   } finally {
     src.delete();
     gray.delete();
+    med.delete();
     blurred.delete();
     edges.delete();
     closed.delete();
     dilated.delete();
+    otsuBin.delete();
     kernelClose.delete();
     kernelDilate.delete();
-    contours.delete();
-    hierarchy.delete();
   }
 }
 
@@ -434,8 +508,8 @@ async function renderWithVision(
     const botW = dist(quad[3], quad[2], srcW, srcH);
     const leftH = dist(quad[0], quad[3], srcW, srcH);
     const rightH = dist(quad[1], quad[2], srcW, srcH);
-    baseW = Math.max(16, Math.round((topW + botW) / 2));
-    baseH = Math.max(16, Math.round((leftH + rightH) / 2));
+    baseW = Math.max(16, Math.round(Math.max(topW, botW)));
+    baseH = Math.max(16, Math.round(Math.max(leftH, rightH)));
   } else {
     const crop = normalizeCropRect(options.crop);
     baseW = Math.max(1, Math.round(crop.w * srcW));
@@ -662,7 +736,7 @@ self.onmessage = async (event: MessageEvent<VisionWorkerRequest>) => {
     if (msg.type === 'detectAndWarp') {
       const bitmap = await decodeBitmap(msg.sourceDataUrl);
       try {
-        const sampleMax = 420;
+        const sampleMax = 512;
         const sampleScale = Math.min(1, sampleMax / Math.max(bitmap.width, bitmap.height));
         const sw = Math.max(32, Math.round(bitmap.width * sampleScale));
         const sh = Math.max(32, Math.round(bitmap.height * sampleScale));
@@ -684,6 +758,44 @@ self.onmessage = async (event: MessageEvent<VisionWorkerRequest>) => {
           } catch {
             bounds = detectDocumentBounds(probeData.data, sw, sh);
           }
+        }
+
+        if (!bounds.autoCropped && msg.options.fallbackQuad) {
+          const remapped = msg.options.fallbackVideoSize
+            ? remapVideoQuadToPhoto(
+                msg.options.fallbackQuad,
+                msg.options.fallbackVideoSize.width,
+                msg.options.fallbackVideoSize.height,
+                bitmap.width,
+                bitmap.height
+              )
+            : msg.options.fallbackQuad;
+          if (isReasonableDocumentQuad(remapped)) {
+            const estW = Math.max(
+              dist(remapped[0], remapped[1], bitmap.width, bitmap.height),
+              dist(remapped[3], remapped[2], bitmap.width, bitmap.height)
+            );
+            const estH = Math.max(
+              dist(remapped[0], remapped[3], bitmap.width, bitmap.height),
+              dist(remapped[1], remapped[2], bitmap.width, bitmap.height)
+            );
+            bounds = {
+              quad: remapped,
+              crop: quadToBoundingCrop(remapped),
+              autoCropped: true,
+              ...classifyPaperSize(estW, estH),
+              confidence: 0.72,
+            };
+          }
+        }
+
+        if (bounds.autoCropped && bounds.quad) {
+          const tightQuad = insetQuad(bounds.quad, 0.004);
+          bounds = {
+            ...bounds,
+            quad: tightQuad,
+            crop: quadToBoundingCrop(tightQuad),
+          };
         }
 
         const result = await renderWithVision(bitmap, {

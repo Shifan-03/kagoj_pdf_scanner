@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -6,8 +6,11 @@ import {
   Edit3,
   Eye,
   FileText,
+  FolderOpen,
   Grid,
+  ImagePlus,
   List,
+  Loader2,
   Lock,
   MoreVertical,
   Search,
@@ -16,6 +19,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { DocRecord, Lang, SortMode } from '../types/kagoj';
+import { triggerHaptic } from '../utils/haptics';
 import {
   COPY,
   formatBytes,
@@ -35,7 +39,10 @@ interface FilesViewProps {
   onDeleteDoc: (doc: DocRecord) => void;
   onDownloadDoc: (doc: DocRecord) => void;
   onShareDoc: (doc: DocRecord) => void;
+  onOpenShareOptions?: (doc: DocRecord) => void;
+  sharingDocId?: string | null;
   onOpenScan: () => void;
+  onImportFiles?: (files: FileList) => void;
 }
 
 export const FilesView: React.FC<FilesViewProps> = ({
@@ -49,9 +56,13 @@ export const FilesView: React.FC<FilesViewProps> = ({
   onDeleteDoc,
   onDownloadDoc,
   onShareDoc,
+  onOpenShareOptions,
+  sharingDocId,
   onOpenScan,
+  onImportFiles,
 }) => {
   const t = COPY[lang];
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortMode>('newest');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
@@ -81,6 +92,13 @@ export const FilesView: React.FC<FilesViewProps> = ({
       return a.title.localeCompare(b.title);
     });
 
+  const handleSpotlightMove = (e: React.MouseEvent<HTMLElement>) => {
+    if (liteMode) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.style.setProperty('--spot-x', `${e.clientX - rect.left}px`);
+    e.currentTarget.style.setProperty('--spot-y', `${e.clientY - rect.top}px`);
+  };
+
   const commitRename = (id: string) => {
     const clean = renameDraft.trim();
     if (clean) {
@@ -95,224 +113,545 @@ export const FilesView: React.FC<FilesViewProps> = ({
         type="button"
         aria-haspopup="menu"
         aria-expanded={openMenuId === doc.id}
+        aria-label={t.actionMore}
         onClick={(e) => {
           e.stopPropagation();
+          triggerHaptic(10);
           setOpenMenuId((curr) => (curr === doc.id ? null : doc.id));
         }}
-        className="kagoj-bx h-10 px-2.5 rounded-full inline-flex items-center gap-1 text-xs font-bold cursor-pointer whitespace-nowrap"
+        className="kagoj-bx apple-tactile active:scale-[0.96] transition-transform duration-150 min-w-[44px] min-h-[44px] sm:min-w-0 sm:min-h-0 p-2.5 rounded-lg inline-flex items-center justify-center cursor-pointer"
         style={{
-          backgroundColor: tokens.cardAlt,
-          color: tokens.text,
+          backgroundColor: tokens.cardSolid,
+          color: tokens.muted,
           borderColor: tokens.inkBorder,
         }}
       >
-        <MoreVertical size={15} />
-        <span>{t.actionMore}</span>
+        <MoreVertical size={15} strokeWidth={1.75} />
       </button>
 
       {openMenuId === doc.id && (
-        <div
-          role="menu"
-          onClick={(e) => e.stopPropagation()}
-          className="kagoj-bx absolute right-0 top-full mt-1.5 z-40 w-44 rounded-2xl p-1.5 space-y-1"
-          style={{
-            backgroundColor: tokens.card,
-            color: tokens.text,
-            borderColor: tokens.inkBorder,
-            boxShadow: liteMode ? 'none' : `4px 4px 0 ${tokens.shadowColor}`,
-          }}
-        >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpenMenuId(null);
-              onOpenDoc(doc);
+        <>
+          {/* Desktop Popover */}
+          <div
+            role="menu"
+            onClick={(e) => e.stopPropagation()}
+            className={`hidden sm:block kagoj-bx absolute right-0 top-full mt-1.5 z-40 w-44 rounded-xl p-1.5 space-y-0.5 ${
+              liteMode ? '' : 'backdrop-blur-2xl'
+            }`}
+            style={{
+              backgroundColor: tokens.cardSolid,
+              color: tokens.text,
+              borderColor: tokens.inkBorder,
+              borderTopColor: tokens.specularBorderTop,
+              boxShadow: liteMode ? 'none' : tokens.ambientShadow,
             }}
-            className="w-full min-h-[40px] px-3 rounded-xl text-xs font-bold flex items-center gap-2.5 cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 text-left"
           >
-            <Eye size={14} />
-            <span>{t.actionViewPdf}</span>
-          </button>
-
-          {onFilterDoc && !doc.isLocked && (
             <button
               type="button"
               role="menuitem"
               onClick={() => {
+                triggerHaptic(10);
                 setOpenMenuId(null);
-                onFilterDoc(doc);
+                onOpenDoc(doc);
               }}
-              className="w-full min-h-[40px] px-3 rounded-xl text-xs font-bold flex items-center gap-2.5 cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 text-left"
+              className="w-full px-3 py-2 rounded-lg text-xs font-medium leading-[1.6] flex items-center gap-2.5 cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-left"
             >
-              <Sliders size={14} />
-              <span>{t.actionFilter}</span>
+              <Eye size={14} strokeWidth={1.75} style={{ color: tokens.muted }} />
+              <span>{t.actionViewPdf}</span>
             </button>
-          )}
 
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpenMenuId(null);
-              setRenamingId(doc.id);
-              setRenameDraft(doc.title.replace(/\.pdf$/i, ''));
-            }}
-            className="w-full min-h-[40px] px-3 rounded-xl text-xs font-bold flex items-center gap-2.5 cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 text-left"
-          >
-            <Edit3 size={14} />
-            <span>{t.actionRename}</span>
-          </button>
+            {onOpenShareOptions && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  triggerHaptic(10);
+                  setOpenMenuId(null);
+                  onOpenShareOptions(doc);
+                }}
+                className="w-full px-3 py-2 rounded-lg text-xs font-medium leading-[1.6] flex items-center gap-2.5 cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-left"
+              >
+                <Share2 size={14} strokeWidth={1.75} style={{ color: tokens.accent }} />
+                <span>{t.actionShareMore}</span>
+              </button>
+            )}
 
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpenMenuId(null);
-              onDownloadDoc(doc);
-            }}
-            className="w-full min-h-[40px] px-3 rounded-xl text-xs font-bold flex items-center gap-2.5 cursor-pointer hover:bg-black/5 dark:hover:bg-white/10 text-left"
-          >
-            <Download size={14} />
-            <span>{t.actionDownload}</span>
-          </button>
+            {onFilterDoc && !doc.isLocked && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  triggerHaptic(10);
+                  setOpenMenuId(null);
+                  onFilterDoc(doc);
+                }}
+                className="w-full px-3 py-2 rounded-lg text-xs font-medium leading-[1.6] flex items-center gap-2.5 cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-left"
+              >
+                <Sliders size={14} strokeWidth={1.75} style={{ color: tokens.muted }} />
+                <span>{t.actionFilter}</span>
+              </button>
+            )}
 
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                triggerHaptic(10);
+                setOpenMenuId(null);
+                setRenamingId(doc.id);
+                setRenameDraft(doc.title.replace(/\.pdf$/i, ''));
+              }}
+              className="w-full px-3 py-2 rounded-lg text-xs font-medium leading-[1.6] flex items-center gap-2.5 cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-left"
+            >
+              <Edit3 size={14} strokeWidth={1.75} style={{ color: tokens.muted }} />
+              <span>{t.actionRename}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                triggerHaptic(10);
+                setOpenMenuId(null);
+                onDownloadDoc(doc);
+              }}
+              className="w-full px-3 py-2 rounded-lg text-xs font-medium leading-[1.6] flex items-center gap-2.5 cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-left"
+            >
+              <Download size={14} strokeWidth={1.75} style={{ color: tokens.muted }} />
+              <span>{t.actionDownload}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                triggerHaptic(10);
+                setOpenMenuId(null);
+                onDeleteDoc(doc);
+              }}
+              className="w-full px-3 py-2 rounded-lg text-xs font-medium leading-[1.6] flex items-center gap-2.5 cursor-pointer text-red-600 dark:text-red-400 hover:bg-red-500/10 text-left"
+            >
+              <Trash2 size={14} strokeWidth={1.75} />
+              <span>{t.actionDelete}</span>
+            </button>
+          </div>
+
+          {/* Mobile Native-Style Glassmorphic Bottom Sheet */}
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={doc.title}
+            onClick={(e) => {
+              e.stopPropagation();
               setOpenMenuId(null);
-              onDeleteDoc(doc);
             }}
-            className="w-full min-h-[40px] px-3 rounded-xl text-xs font-bold flex items-center gap-2.5 cursor-pointer text-rose-500 hover:bg-rose-500/10 text-left"
+            className="sm:hidden fixed inset-0 z-50 flex items-end bg-black/50 backdrop-blur-sm"
           >
-            <Trash2 size={14} />
-            <span>{t.actionDelete}</span>
-          </button>
-        </div>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className={`kagoj-bx kagoj-sheet-enter w-full rounded-t-3xl border-t p-4 space-y-2 ${
+                liteMode ? '' : 'backdrop-blur-2xl backdrop-saturate-150'
+              }`}
+              style={{
+                backgroundColor: tokens.glassBg,
+                color: tokens.text,
+                borderColor: tokens.inkBorder,
+                borderTopColor: tokens.specularBorderTop,
+                paddingBottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))',
+              }}
+            >
+              <div
+                className="w-10 h-1.5 rounded-full mx-auto mb-2"
+                style={{ backgroundColor: tokens.inkBorder }}
+              />
+              <div
+                className="px-2 pb-2 border-b"
+                style={{ borderColor: tokens.inkBorder }}
+              >
+                <p className="text-sm font-semibold leading-[1.5] truncate">{doc.title}</p>
+                <p className="text-[11px] leading-[1.4] tabular-nums" style={{ color: tokens.muted }}>
+                  {formatPages(doc.pageCount, lang)} · {formatBytes(doc.sizeBytes, lang)}
+                </p>
+              </div>
+
+              <div className="space-y-1 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setOpenMenuId(null);
+                    onOpenDoc(doc);
+                  }}
+                  className="active:scale-[0.96] transition-transform duration-150 w-full min-h-[48px] px-3.5 rounded-2xl text-sm font-medium leading-[1.5] flex items-center gap-3 cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-left"
+                >
+                  <Eye size={17} strokeWidth={1.75} style={{ color: tokens.accent }} />
+                  <span>{t.actionViewPdf}</span>
+                </button>
+
+                {onFilterDoc && !doc.isLocked && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setOpenMenuId(null);
+                      onFilterDoc(doc);
+                    }}
+                    className="active:scale-[0.96] transition-transform duration-150 w-full min-h-[48px] px-3.5 rounded-2xl text-sm font-medium leading-[1.5] flex items-center gap-3 cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-left"
+                  >
+                    <Sliders size={17} strokeWidth={1.75} style={{ color: tokens.muted }} />
+                    <span>{t.actionFilter}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setOpenMenuId(null);
+                    onShareDoc(doc);
+                  }}
+                  className="active:scale-[0.96] transition-transform duration-150 w-full min-h-[48px] px-3.5 rounded-2xl text-sm font-medium leading-[1.5] flex items-center gap-3 cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-left"
+                >
+                  <Share2 size={17} strokeWidth={1.75} style={{ color: tokens.accent }} />
+                  <span>{t.actionShare}</span>
+                </button>
+
+                {onOpenShareOptions && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(10);
+                      setOpenMenuId(null);
+                      onOpenShareOptions(doc);
+                    }}
+                    className="active:scale-[0.96] transition-transform duration-150 w-full min-h-[48px] px-3.5 rounded-2xl text-sm font-medium leading-[1.5] flex items-center gap-3 cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-left"
+                  >
+                    <Share2 size={17} strokeWidth={1.75} style={{ color: tokens.muted }} />
+                    <span>{t.actionShareMore}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setOpenMenuId(null);
+                    setRenamingId(doc.id);
+                    setRenameDraft(doc.title.replace(/\.pdf$/i, ''));
+                  }}
+                  className="active:scale-[0.96] transition-transform duration-150 w-full min-h-[48px] px-3.5 rounded-2xl text-sm font-medium leading-[1.5] flex items-center gap-3 cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-left"
+                >
+                  <Edit3 size={17} strokeWidth={1.75} style={{ color: tokens.muted }} />
+                  <span>{t.actionRename}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setOpenMenuId(null);
+                    onDownloadDoc(doc);
+                  }}
+                  className="active:scale-[0.96] transition-transform duration-150 w-full min-h-[48px] px-3.5 rounded-2xl text-sm font-medium leading-[1.5] flex items-center gap-3 cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-left"
+                >
+                  <Download size={17} strokeWidth={1.75} style={{ color: tokens.muted }} />
+                  <span>{t.actionDownload}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setOpenMenuId(null);
+                    onDeleteDoc(doc);
+                  }}
+                  className="active:scale-[0.96] transition-transform duration-150 w-full min-h-[48px] px-3.5 rounded-2xl text-sm font-medium leading-[1.5] flex items-center gap-3 cursor-pointer text-red-600 dark:text-red-400 hover:bg-red-500/10 text-left"
+                >
+                  <Trash2 size={17} strokeWidth={1.75} />
+                  <span>{t.actionDelete}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </>
       )}
     </div>
   );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight" style={{ color: tokens.text }}>
+          <h1
+            className="text-2xl sm:text-3xl font-semibold tracking-[-0.02em] leading-[1.38] py-0.5"
+            style={{ color: tokens.text }}
+          >
             {t.filesTitle}
           </h1>
-          <p className="text-xs font-medium tabular-nums" style={{ color: tokens.muted }}>
+          <p className="text-xs sm:text-sm mt-0.5 leading-[1.65] tabular-nums" style={{ color: tokens.muted }}>
             {docs.length} PDF{docs.length === 1 ? '' : 's'} · 100% offline
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setViewMode((v) => (v === 'list' ? 'grid' : 'list'))}
-            className="kagoj-bx h-10 px-3 rounded-full inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
-            style={{
-              backgroundColor: tokens.card,
-              color: tokens.text,
-              borderColor: tokens.inkBorder,
-            }}
-          >
-            {viewMode === 'list' ? <Grid size={15} /> : <List size={15} />}
-            <span>
-              {viewMode === 'list'
-                ? lang === 'bn'
-                  ? 'গ্রিড'
-                  : 'Grid'
-                : lang === 'bn'
-                ? 'তালিকা'
-                : 'List'}
-            </span>
-          </button>
+        {docs.length > 0 && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setViewMode((v) => (v === 'list' ? 'grid' : 'list'))}
+              className={`kagoj-bx apple-tactile px-3 py-1.5 rounded-xl inline-flex items-center gap-1.5 text-xs font-medium leading-[1.6] cursor-pointer whitespace-nowrap ${
+                liteMode ? '' : 'backdrop-blur-2xl'
+              }`}
+              style={{
+                backgroundColor: tokens.card,
+                color: tokens.text,
+                borderColor: tokens.inkBorder,
+                borderTopColor: tokens.specularBorderTop,
+                boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
+              }}
+            >
+              {viewMode === 'list' ? (
+                <Grid size={14} strokeWidth={1.75} style={{ color: tokens.muted }} />
+              ) : (
+                <List size={14} strokeWidth={1.75} style={{ color: tokens.muted }} />
+              )}
+              <span>
+                {viewMode === 'list'
+                  ? lang === 'bn'
+                    ? 'গ্রিড'
+                    : 'Grid'
+                  : lang === 'bn'
+                  ? 'তালিকা'
+                  : 'List'}
+              </span>
+            </button>
 
-          <select
-            aria-label="Sort documents"
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortMode)}
-            className="kagoj-bx h-10 px-3.5 rounded-full text-xs font-bold cursor-pointer"
-            style={{
-              backgroundColor: tokens.card,
-              color: tokens.text,
-              borderColor: tokens.inkBorder,
-            }}
-          >
-            <option value="newest">{t.sortNewest}</option>
-            <option value="largest">{t.sortLargest}</option>
-            <option value="name">{t.sortName}</option>
-          </select>
-        </div>
+            <select
+              aria-label="Sort documents"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortMode)}
+              className={`kagoj-bx px-3 py-1.5 rounded-xl text-xs font-medium leading-[1.6] cursor-pointer ${
+                liteMode ? '' : 'backdrop-blur-2xl'
+              }`}
+              style={{
+                backgroundColor: tokens.cardSolid,
+                color: tokens.text,
+                borderColor: tokens.inkBorder,
+                borderTopColor: tokens.specularBorderTop,
+                boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
+              }}
+            >
+              <option value="newest">{t.sortNewest}</option>
+              <option value="largest">{t.sortLargest}</option>
+              <option value="name">{t.sortName}</option>
+            </select>
+          </div>
+        )}
       </div>
 
-      {/* Search bar */}
-      <div className="relative">
-        <Search
-          size={17}
-          className="absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
-          style={{ color: tokens.muted }}
-        />
+      {onImportFiles && (
         <input
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={t.searchPlaceholder}
-          className="kagoj-bx w-full h-12 pl-11 pr-4 rounded-full text-sm font-medium"
-          style={{
-            backgroundColor: tokens.card,
-            color: tokens.text,
-            borderColor: tokens.inkBorder,
+          ref={fileInputRef}
+          type="file"
+          accept="image/*,application/pdf"
+          multiple
+          aria-label={t.emptyActionImport}
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files && e.target.files.length > 0) {
+              onImportFiles(e.target.files);
+              e.target.value = '';
+            }
           }}
         />
-      </div>
+      )}
 
-      {filtered.length === 0 ? (
+      {/* Search bar (only shown when library has documents) */}
+      {docs.length > 0 && (
+        <div className="relative">
+          <Search
+            size={16}
+            strokeWidth={1.75}
+            className="absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none z-10"
+            style={{ color: tokens.muted }}
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t.searchPlaceholder}
+            className={`kagoj-bx w-full py-2.5 pl-10 pr-4 rounded-xl text-sm leading-[1.6] ${
+              liteMode ? '' : 'backdrop-blur-2xl'
+            }`}
+            style={{
+              backgroundColor: tokens.card,
+              color: tokens.text,
+              borderColor: tokens.inkBorder,
+              borderTopColor: tokens.specularBorderTop,
+              boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
+            }}
+          />
+        </div>
+      )}
+
+      {docs.length === 0 ? (
         <div
-          className="kagoj-bx rounded-[24px] p-8 text-center space-y-3"
+          onMouseMove={handleSpotlightMove}
+          className={`kagoj-bx kagoj-ceramic-hover apple-spotlight-card rounded-2xl px-6 py-12 sm:py-14 text-center space-y-5 ${
+            liteMode ? '' : 'backdrop-blur-2xl'
+          }`}
           style={{
             backgroundColor: tokens.card,
             borderColor: tokens.inkBorder,
-            boxShadow: liteMode ? 'none' : `4px 4px 0 ${tokens.shadowColor}`,
+            borderTopColor: tokens.specularBorderTop,
+            boxShadow: liteMode ? 'none' : tokens.ambientShadow,
           }}
         >
-          <p className="text-base font-bold" style={{ color: tokens.text }}>
-            {t.emptyGuideTitle}
-          </p>
-          <p className="text-xs sm:text-sm font-medium" style={{ color: tokens.muted }}>
-            {docs.length === 0 ? t.emptyGuideSteps : t.emptyFiles}
-          </p>
-          <button
-            type="button"
-            onClick={onOpenScan}
-            className="kagoj-bx kagoj-bx-press h-11 px-5 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+          <div
+            className="w-12 h-12 mx-auto rounded-xl flex items-center justify-center"
             style={{
-              backgroundColor: tokens.lime,
-              color: '#111111',
-              borderColor: tokens.inkBorder,
+              background: tokens.iconGradientBg,
+              color: tokens.text,
+              border: `1px solid ${tokens.iconBorder}`,
+              boxShadow:
+                !tokens.isDark && !liteMode ? tokens.iconShadow : undefined,
             }}
           >
-            <Camera size={16} />
-            <span>{t.scanNow}</span>
+            <FolderOpen size={22} strokeWidth={1.75} />
+          </div>
+          <div className="space-y-1.5 max-w-md mx-auto">
+            <h2
+              className="text-base sm:text-[17px] font-semibold tracking-[-0.015em] leading-[1.38] py-0.5"
+              style={{ color: tokens.text }}
+            >
+              {t.emptyDocsTitle}
+            </h2>
+            <p
+              className={`text-xs sm:text-sm ${
+                lang === 'bn' ? 'leading-[1.65]' : 'leading-relaxed'
+              }`}
+              style={{ color: tokens.muted }}
+            >
+              {t.emptyDocsSub}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic(10);
+                onOpenScan();
+              }}
+              className="kagoj-bx apple-tactile active:scale-[0.96] transition-transform duration-150 min-h-[48px] px-5 py-2.5 rounded-xl text-sm font-semibold leading-[1.6] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+              style={{
+                background: tokens.ctaBg,
+                color: tokens.accentText,
+                borderColor: tokens.accent,
+                boxShadow: liteMode ? 'none' : tokens.ctaShadow,
+              }}
+            >
+              <Camera size={16} strokeWidth={1.75} />
+              <span>{t.emptyActionScan}</span>
+            </button>
+            {onImportFiles && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(10);
+                  fileInputRef.current?.click();
+                }}
+                className="kagoj-bx apple-tactile active:scale-[0.96] transition-transform duration-150 min-h-[48px] px-4 py-2.5 rounded-xl text-sm font-medium leading-[1.6] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+                style={{
+                  backgroundColor: tokens.cardAlt,
+                  color: tokens.text,
+                  borderColor: tokens.inkBorder,
+                  borderTopColor: tokens.specularBorderTop,
+                }}
+              >
+                <ImagePlus size={16} strokeWidth={1.75} style={{ color: tokens.muted }} />
+                <span>{t.emptyActionImport}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      ) : filtered.length === 0 ? (
+        <div
+          onMouseMove={handleSpotlightMove}
+          className={`kagoj-bx kagoj-ceramic-hover apple-spotlight-card rounded-2xl px-6 py-10 text-center space-y-4 ${
+            liteMode ? '' : 'backdrop-blur-2xl'
+          }`}
+          style={{
+            backgroundColor: tokens.card,
+            borderColor: tokens.inkBorder,
+            borderTopColor: tokens.specularBorderTop,
+            boxShadow: liteMode ? 'none' : tokens.ambientShadow,
+          }}
+        >
+          <div
+            className="w-11 h-11 mx-auto rounded-xl flex items-center justify-center"
+            style={{
+              background: tokens.iconGradientBg,
+              color: tokens.muted,
+              border: `1px solid ${tokens.iconBorder}`,
+              boxShadow:
+                !tokens.isDark && !liteMode ? tokens.iconShadow : undefined,
+            }}
+          >
+            <Search size={19} strokeWidth={1.75} />
+          </div>
+          <div className="space-y-1 max-w-sm mx-auto">
+            <p
+              className="text-base font-semibold tracking-[-0.01em] leading-[1.38] py-0.5"
+              style={{ color: tokens.text }}
+            >
+              {t.emptySearchTitle}
+            </p>
+            <p
+              className={`text-xs sm:text-sm ${
+                lang === 'bn' ? 'leading-[1.65]' : 'leading-relaxed'
+              }`}
+              style={{ color: tokens.muted }}
+            >
+              {t.emptySearchSub}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setQuery('')}
+            className="kagoj-bx apple-tactile px-4 py-2 rounded-xl text-xs font-semibold leading-[1.6] inline-flex items-center justify-center cursor-pointer"
+            style={{
+              backgroundColor: tokens.cardAlt,
+              color: tokens.text,
+              borderColor: tokens.inkBorder,
+              borderTopColor: tokens.specularBorderTop,
+            }}
+          >
+            {t.clearSearch}
           </button>
         </div>
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {filtered.map((doc) => (
             <div
               key={doc.id}
-              className="kagoj-bx rounded-[22px] p-3 flex flex-col justify-between gap-3"
+              onMouseMove={handleSpotlightMove}
+              className={`kagoj-bx kagoj-ceramic-hover apple-tactile apple-spotlight-card rounded-2xl p-4 flex flex-col justify-between gap-3.5 ${
+                liteMode ? '' : 'backdrop-blur-2xl'
+              }`}
               style={{
                 backgroundColor: tokens.card,
                 borderColor: tokens.inkBorder,
-                boxShadow: liteMode ? 'none' : `4px 4px 0 ${tokens.shadowColor}`,
+                borderTopColor: tokens.specularBorderTop,
+                boxShadow: liteMode ? 'none' : tokens.ambientShadow,
               }}
             >
               <button
                 type="button"
                 onClick={() => onOpenDoc(doc)}
-                className="w-full h-36 rounded-2xl overflow-hidden border-2 border-[#111111] relative bg-white cursor-pointer"
+                className="w-full h-36 rounded-xl overflow-hidden border relative cursor-pointer"
+                style={{
+                  backgroundColor: tokens.cardAlt,
+                  borderColor: tokens.inkBorder,
+                }}
                 aria-label={`${t.actionOpen} ${doc.title}`}
               >
                 {doc.pageThumbnails[0] ? (
@@ -323,51 +662,72 @@ export const FilesView: React.FC<FilesViewProps> = ({
                   />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center">
-                    <FileText size={28} color="#111111" />
+                    <FileText size={24} strokeWidth={1.75} style={{ color: tokens.muted }} />
                   </div>
                 )}
                 {doc.isLocked && (
-                  <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-[#FF5FA2] text-[#111111] border-2 border-[#111111] inline-flex items-center gap-1 text-[10px] font-bold">
-                    <Lock size={11} />
+                  <span
+                    className="absolute top-2 right-2 px-2 py-0.5 rounded-md border inline-flex items-center gap-1 text-[10px] font-medium leading-[1.6]"
+                    style={{
+                      backgroundColor: tokens.cardSolid,
+                      borderColor: tokens.inkBorder,
+                      color: tokens.muted,
+                    }}
+                  >
+                    <Lock size={10} strokeWidth={1.75} />
                     <span>{lang === 'bn' ? 'লক' : 'Locked'}</span>
                   </span>
                 )}
               </button>
 
-              <div className="min-w-0">
-                <p className="text-sm font-bold truncate">{doc.title}</p>
-                <p className="text-xs tabular-nums" style={{ color: tokens.muted }}>
+              <div className="min-w-0 overflow-x-clip">
+                <p className="text-sm font-semibold leading-[1.6] py-0.5 tracking-[-0.01em] break-words">
+                  {doc.title}
+                </p>
+                <p className="text-xs mt-0.5 leading-[1.6] py-0.5 tabular-nums break-words" style={{ color: tokens.muted }}>
                   {formatPages(doc.pageCount, lang)} · {formatBytes(doc.sizeBytes, lang)}
                 </p>
               </div>
 
-              <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-black/10 dark:border-white/10">
+              <div
+                className="flex items-center justify-between gap-2 pt-3 border-t"
+                style={{ borderColor: tokens.inkBorder }}
+              >
                 <button
                   type="button"
                   onClick={() => onOpenDoc(doc)}
-                  className="kagoj-bx kagoj-bx-press h-10 px-3 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  className="kagoj-bx apple-tactile px-3.5 py-1.5 rounded-lg text-xs font-semibold leading-[1.6] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   style={{
-                    backgroundColor: tokens.lime,
-                    color: '#111111',
-                    borderColor: tokens.inkBorder,
+                    backgroundColor: tokens.accent,
+                    color: tokens.accentText,
+                    borderColor: tokens.accent,
+                    boxShadow: liteMode ? 'none' : tokens.ctaInnerGloss,
                   }}
                 >
-                  <Eye size={14} />
+                  <Eye size={14} strokeWidth={1.75} />
                   <span>{t.actionOpen}</span>
                 </button>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => onShareDoc(doc)}
-                    className="kagoj-bx h-10 px-3 rounded-full text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                    disabled={sharingDocId === doc.id}
+                    onClick={() => {
+                      triggerHaptic(10);
+                      onShareDoc(doc);
+                    }}
+                    className="kagoj-bx apple-tactile px-3 py-1.5 rounded-lg text-xs font-medium leading-[1.6] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-70"
                     style={{
                       backgroundColor: tokens.cardAlt,
                       color: tokens.text,
                       borderColor: tokens.inkBorder,
                     }}
                   >
-                    <Share2 size={14} />
-                    <span>{t.actionShare}</span>
+                    {sharingDocId === doc.id ? (
+                      <Loader2 size={14} strokeWidth={2} className="animate-spin" style={{ color: tokens.accent }} />
+                    ) : (
+                      <Share2 size={14} strokeWidth={1.75} style={{ color: tokens.muted }} />
+                    )}
+                    <span>{sharingDocId === doc.id ? t.actionSharing : t.actionShare}</span>
                   </button>
                   {renderQuickMenu(doc)}
                 </div>
@@ -380,19 +740,26 @@ export const FilesView: React.FC<FilesViewProps> = ({
           {filtered.map((doc) => (
             <div
               key={doc.id}
-              className="kagoj-bx rounded-[22px] p-3 sm:p-3.5 flex items-center gap-3"
+              onMouseMove={handleSpotlightMove}
+              className={`kagoj-bx kagoj-ceramic-hover apple-tactile apple-spotlight-card rounded-2xl p-3.5 sm:p-4 flex items-center gap-3.5 ${
+                liteMode ? '' : 'backdrop-blur-2xl'
+              }`}
               style={{
                 backgroundColor: tokens.card,
                 borderColor: tokens.inkBorder,
-                boxShadow: liteMode ? 'none' : `4px 4px 0 ${tokens.shadowColor}`,
+                borderTopColor: tokens.specularBorderTop,
+                boxShadow: liteMode ? 'none' : tokens.ambientShadowSm,
               }}
             >
               <button
                 type="button"
                 onClick={() => onOpenDoc(doc)}
                 aria-label={`${t.actionOpen} ${doc.title}`}
-                className="w-12 h-16 shrink-0 rounded-xl overflow-hidden border-2 border-[#111111] bg-white cursor-pointer relative"
-                style={{ backgroundColor: doc.accentColor }}
+                className="w-11 h-14 shrink-0 rounded-lg overflow-hidden border cursor-pointer relative"
+                style={{
+                  backgroundColor: tokens.cardAlt,
+                  borderColor: tokens.inkBorder,
+                }}
               >
                 {doc.pageThumbnails[0] ? (
                   <img
@@ -401,7 +768,7 @@ export const FilesView: React.FC<FilesViewProps> = ({
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <FileText size={20} className="m-auto text-[#111111]" />
+                  <FileText size={18} strokeWidth={1.75} className="m-auto" style={{ color: tokens.muted }} />
                 )}
               </button>
 
@@ -419,38 +786,41 @@ export const FilesView: React.FC<FilesViewProps> = ({
                       value={renameDraft}
                       onChange={(e) => setRenameDraft(e.target.value)}
                       autoFocus
-                      className="h-9 px-2.5 rounded-lg border-2 text-sm font-bold flex-1 min-w-0 bg-transparent"
+                      className="py-1.5 px-3 rounded-lg border text-sm font-medium leading-[1.6] flex-1 min-w-0 bg-transparent"
                       style={{ borderColor: tokens.inkBorder, color: tokens.text }}
                     />
                     <button
                       type="submit"
-                      className="h-9 px-3 rounded-full text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                      style={{ backgroundColor: tokens.lime, color: '#111111' }}
+                      className="apple-tactile py-1.5 px-3 rounded-lg text-xs font-semibold leading-[1.6] inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      style={{ backgroundColor: tokens.accent, color: tokens.accentText }}
                     >
-                      <Check size={13} strokeWidth={2.8} />
+                      <Check size={13} strokeWidth={2} />
                       <span>{t.actionDownload}</span>
                     </button>
                   </form>
                 ) : (
                   <>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 overflow-x-clip">
                       <button
                         type="button"
                         onClick={() => onOpenDoc(doc)}
-                        className="text-sm sm:text-base font-bold truncate cursor-pointer text-left hover:underline"
+                        className="text-sm sm:text-[15px] font-semibold leading-[1.6] py-0.5 tracking-[-0.01em] break-words cursor-pointer text-left hover:underline"
                       >
                         {doc.title}
                       </button>
                       {doc.isLocked && (
                         <span
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0"
-                          style={{ backgroundColor: tokens.pink, color: '#111111' }}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium leading-[1.6] shrink-0"
+                          style={{ color: tokens.muted }}
                         >
-                          <Lock size={10} /> {lang === 'bn' ? 'লক' : 'Locked'}
+                          <Lock size={11} strokeWidth={1.75} /> {lang === 'bn' ? 'লক' : 'Locked'}
                         </span>
                       )}
                     </div>
-                    <p className="text-xs mt-0.5 tabular-nums truncate" style={{ color: tokens.muted }}>
+                    <p
+                      className="text-xs mt-0.5 leading-[1.6] py-0.5 tabular-nums break-words"
+                      style={{ color: tokens.muted }}
+                    >
                       {formatPages(doc.pageCount, lang)} · {formatBytes(doc.sizeBytes, lang)} ·{' '}
                       {formatRelativeTime(doc.updatedAt, lang)}
                     </p>
@@ -459,18 +829,41 @@ export const FilesView: React.FC<FilesViewProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                {onFilterDoc && !doc.isLocked && (
+                  <button
+                    type="button"
+                    onClick={() => onFilterDoc(doc)}
+                    className="hidden sm:inline-flex kagoj-bx apple-tactile px-3 py-1.5 rounded-lg text-xs font-medium leading-[1.6] items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    style={{
+                      backgroundColor: tokens.cardAlt,
+                      color: tokens.text,
+                      borderColor: tokens.inkBorder,
+                    }}
+                  >
+                    <Sliders size={14} strokeWidth={1.75} style={{ color: tokens.muted }} />
+                    <span>{t.actionFilter}</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => onShareDoc(doc)}
-                  className="kagoj-bx kagoj-bx-press h-10 px-3 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  disabled={sharingDocId === doc.id}
+                  onClick={() => {
+                    triggerHaptic(10);
+                    onShareDoc(doc);
+                  }}
+                  className="kagoj-bx apple-tactile px-3 py-1.5 rounded-lg text-xs font-medium leading-[1.6] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-70"
                   style={{
-                    backgroundColor: tokens.lime,
-                    color: '#111111',
+                    backgroundColor: tokens.cardAlt,
+                    color: tokens.text,
                     borderColor: tokens.inkBorder,
                   }}
                 >
-                  <Share2 size={14} strokeWidth={2.4} />
-                  <span>{t.actionShare}</span>
+                  {sharingDocId === doc.id ? (
+                    <Loader2 size={14} strokeWidth={2} className="animate-spin" style={{ color: tokens.accent }} />
+                  ) : (
+                    <Share2 size={14} strokeWidth={1.75} style={{ color: tokens.muted }} />
+                  )}
+                  <span>{sharingDocId === doc.id ? t.actionSharing : t.actionShare}</span>
                 </button>
                 {renderQuickMenu(doc)}
               </div>

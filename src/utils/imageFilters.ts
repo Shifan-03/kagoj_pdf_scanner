@@ -17,8 +17,15 @@ import type {
   VisionWorkerRequest,
   VisionWorkerResponse,
 } from '../workers/vision.worker';
+import {
+  insetQuad,
+  isReasonableDocumentQuad,
+  remapVideoQuadToPhoto,
+} from './documentDetector';
+import { quadToBoundingCrop } from './imageFilterCore';
 
 export * from './imageFilterCore';
+export * from './documentDetector';
 
 interface PendingJob<T> {
   resolve: (value: T) => void;
@@ -408,9 +415,17 @@ export async function processImageBatch(
 /**
  * Uses OpenCV Canny edge + quadrilateral contour detection + 4-point perspective warp off the main thread.
  */
+export interface AutoDetectProcessOptions extends FilterOptions {
+  rotation?: number;
+  maxWidth?: number;
+  quality?: number;
+  fallbackQuad?: DocumentQuad;
+  fallbackVideoSize?: { width: number; height: number };
+}
+
 export async function autoDetectAndProcessToBlob(
   sourceDataUrl: string,
-  options: FilterOptions & { rotation?: number; maxWidth?: number; quality?: number }
+  options: AutoDetectProcessOptions
 ): Promise<{
   blob: Blob;
   width: number;
@@ -467,7 +482,7 @@ export async function autoDetectAndProcessToBlob(
 
 export async function autoDetectAndProcessDataUrl(
   sourceDataUrl: string,
-  options: FilterOptions & { rotation?: number; maxWidth?: number; quality?: number }
+  options: AutoDetectProcessOptions
 ): Promise<{
   dataUrl: string;
   width: number;
@@ -516,7 +531,7 @@ export async function autoDetectAndProcessDataUrl(
 
 async function autoDetectAndProcessDataUrlFallback(
   sourceDataUrl: string,
-  options: FilterOptions & { rotation?: number; maxWidth?: number; quality?: number }
+  options: AutoDetectProcessOptions
 ): Promise<{
   dataUrl: string;
   width: number;
@@ -524,7 +539,7 @@ async function autoDetectAndProcessDataUrlFallback(
   bounds: DetectedDocumentBounds;
 }> {
   const img = await loadImageElement(sourceDataUrl);
-  const sampleMax = 240;
+  const sampleMax = 320;
   const sampleScale = Math.min(1, sampleMax / Math.max(img.naturalWidth, img.naturalHeight));
   const sw = Math.max(24, Math.round(img.naturalWidth * sampleScale));
   const sh = Math.max(24, Math.round(img.naturalHeight * sampleScale));
@@ -548,13 +563,37 @@ async function autoDetectAndProcessDataUrlFallback(
   probe.width = 0;
   probe.height = 0;
 
+  if (!bounds.autoCropped && options.fallbackQuad) {
+    const remapped = options.fallbackVideoSize
+      ? remapVideoQuadToPhoto(
+          options.fallbackQuad,
+          options.fallbackVideoSize.width,
+          options.fallbackVideoSize.height,
+          img.naturalWidth,
+          img.naturalHeight
+        )
+      : options.fallbackQuad;
+    if (isReasonableDocumentQuad(remapped)) {
+      const tight = insetQuad(remapped, 0.004);
+      bounds = {
+        crop: quadToBoundingCrop(tight),
+        quad: tight,
+        autoCropped: true,
+        ...classifyPaperSize(img.naturalWidth, img.naturalHeight),
+        confidence: 0.72,
+      };
+    }
+  }
+
   const { canvas, width, height } = await renderImageToCanvasWithPixelWorker(img, {
     mode: options.mode,
+    intensity: options.intensity,
     brightness: options.brightness,
     contrast: options.contrast,
     sharpness: options.sharpness,
     rotation: options.rotation ?? 0,
     crop: bounds.crop,
+    quad: bounds.quad,
     maxWidth: options.maxWidth,
     quality: options.quality,
   });

@@ -1,14 +1,45 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta id="kagoj-theme-color" name="theme-color" content="#090A0F" />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('kagoj_theme') || 'dark';
+          var r = document.documentElement;
+          if (t === 'light') {
+            r.classList.remove('dark');
+            r.style.colorScheme = 'light';
+            var m = document.getElementById('kagoj-theme-color');
+            if (m) m.setAttribute('content', '#E8ECF2');
+          } else {
+            r.classList.add('dark');
+            r.style.colorScheme = 'dark';
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Kagoj" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>Kagoj — Student PDF Scanner</title>
     <meta name="description" content="Free, ad-free, offline-first Gen Z PDF scanner & toolkit for students in Bangladesh." />
     <meta property="og:title" content="Kagoj — Student PDF Scanner" />
     <meta property="og:description" content="Free, ad-free, offline-first Gen Z PDF scanner & toolkit for students in Bangladesh." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
   </head>
   <body>
     <div id="root"></div>

@@ -315,8 +315,8 @@ export const ManualCropOverlay: React.FC<ManualCropOverlayProps> = ({
           <polygon
             points={polyPoints}
             fill="transparent"
-            stroke="#C6FF3D"
-            strokeWidth="0.9"
+            stroke="#10B981"
+            strokeWidth="0.85"
             vectorEffect="non-scaling-stroke"
           />
           <line
@@ -324,7 +324,7 @@ export const ManualCropOverlay: React.FC<ManualCropOverlayProps> = ({
             y1={top1.y * 100}
             x2={bot1.x * 100}
             y2={bot1.y * 100}
-            stroke="rgba(255,255,255,0.45)"
+            stroke="rgba(255,255,255,0.4)"
             strokeWidth="0.5"
             vectorEffect="non-scaling-stroke"
           />
@@ -333,7 +333,7 @@ export const ManualCropOverlay: React.FC<ManualCropOverlayProps> = ({
             y1={top2.y * 100}
             x2={bot2.x * 100}
             y2={bot2.y * 100}
-            stroke="rgba(255,255,255,0.45)"
+            stroke="rgba(255,255,255,0.4)"
             strokeWidth="0.5"
             vectorEffect="non-scaling-stroke"
           />
@@ -342,7 +342,7 @@ export const ManualCropOverlay: React.FC<ManualCropOverlayProps> = ({
             y1={left1.y * 100}
             x2={right1.x * 100}
             y2={right1.y * 100}
-            stroke="rgba(255,255,255,0.45)"
+            stroke="rgba(255,255,255,0.4)"
             strokeWidth="0.5"
             vectorEffect="non-scaling-stroke"
           />
@@ -351,7 +351,7 @@ export const ManualCropOverlay: React.FC<ManualCropOverlayProps> = ({
             y1={left2.y * 100}
             x2={right2.x * 100}
             y2={right2.y * 100}
-            stroke="rgba(255,255,255,0.45)"
+            stroke="rgba(255,255,255,0.4)"
             strokeWidth="0.5"
             vectorEffect="non-scaling-stroke"
           />
@@ -374,7 +374,7 @@ export const ManualCropOverlay: React.FC<ManualCropOverlayProps> = ({
           }}
         >
           {draggingHandle && (
-            <span className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full bg-black/85 text-[#C6FF3D] text-[10px] font-bold tabular-nums whitespace-nowrap">
+            <span className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-2 py-0.5 rounded-full bg-black/80 text-emerald-400 text-[10px] font-medium tabular-nums whitespace-nowrap">
               {Math.round(activeRect.w * 100)}% × {Math.round(activeRect.h * 100)}%
             </span>
           )}
@@ -393,7 +393,7 @@ export const ManualCropOverlay: React.FC<ManualCropOverlayProps> = ({
             className="absolute -translate-x-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center touch-none focus:outline-none"
             style={{ left: `${eh.pt.x * 100}%`, top: `${eh.pt.y * 100}%`, cursor: eh.cursor }}
           >
-            <span className={`${eh.barClass} rounded-full bg-[#C6FF3D] border border-[#111111] shadow`} />
+            <span className={`${eh.barClass} rounded-full bg-emerald-500 border border-white shadow`} />
           </button>
         ))}
 
@@ -412,8 +412,10 @@ export const ManualCropOverlay: React.FC<ManualCropOverlayProps> = ({
             style={{ left: `${ch.pt.x * 100}%`, top: `${ch.pt.y * 100}%`, cursor: ch.cursor }}
           >
             <span
-              className={`w-4 h-4 rounded-full border-2 border-[#111111] shadow-md transition-transform ${
-                draggingHandle === ch.id ? 'scale-125 bg-[#FF5FA2]' : 'bg-[#C6FF3D]'
+              className={`w-4 h-4 rounded-full border-2 shadow-md transition-transform ${
+                draggingHandle === ch.id
+                  ? 'scale-125 bg-white border-emerald-500'
+                  : 'bg-emerald-500 border-white'
               }`}
             />
           </button>

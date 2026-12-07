@@ -1,0 +1,88 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net for all unspecified collections/documents
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDeviceHash(hash) {
+      return hash is string && hash.size() == 64 && hash.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidGlobalTelemetry(data) {
+      return data.keys().hasAll(['total_unique_users', 'total_visits', 'updatedAt'])
+        && data.keys().hasOnly(['total_unique_users', 'total_visits', 'updatedAt'])
+        && data.total_unique_users is int
+        && data.total_unique_users >= 0
+        && data.total_visits is int
+        && data.total_visits >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTelemetryDevice(data) {
+      return data.keys().hasAll(['deviceHash', 'createdAt'])
+        && data.keys().hasOnly(['deviceHash', 'createdAt'])
+        && isValidDeviceHash(data.deviceHash)
+        && data.createdAt is timestamp;
+    }
+
+    // Public global community counters (/telemetry/global)
+    match /telemetry/{counterId} {
+      allow get: if isValidId(counterId) && counterId == 'global';
+      allow list: if false;
+
+      // Initial bootstrap only for /telemetry/global starting at 0 or 1
+      allow create: if isValidId(counterId)
+        && counterId == 'global'
+        && isValidGlobalTelemetry(incoming())
+        && incoming().total_unique_users >= 0
+        && incoming().total_unique_users <= 1
+        && incoming().total_visits >= 0
+        && incoming().total_visits <= 1
+        && incoming().updatedAt == request.time;
+
+      // Atomic increment-only updates (+0 or +1 per field, at least one incremented)
+      allow update: if isValidId(counterId)
+        && counterId == 'global'
+        && isValidGlobalTelemetry(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['total_unique_users', 'total_visits', 'updatedAt'])
+        && incoming().updatedAt == request.time
+        && incoming().total_unique_users >= existing().total_unique_users
+        && incoming().total_unique_users <= existing().total_unique_users + 1
+        && incoming().total_visits >= existing().total_visits
+        && incoming().total_visits <= existing().total_visits + 1
+        && (
+          incoming().total_unique_users > existing().total_unique_users
+          || incoming().total_visits > existing().total_visits
+        );
+
+      allow delete: if false;
+    }
+
+    // Write-once anonymous SHA-256 device markers (no PII, no list queries)
+    match /telemetry_devices/{deviceHash} {
+      allow get: if isValidDeviceHash(deviceHash);
+      allow list: if false;
+
+      allow create: if isValidDeviceHash(deviceHash)
+        && isValidTelemetryDevice(incoming())
+        && incoming().deviceHash == deviceHash
+        && incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+  }
+}

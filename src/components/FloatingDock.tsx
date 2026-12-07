@@ -1,6 +1,7 @@
-import React, { useRef } from 'react';
-import { Folder, Home, ImagePlus, LayoutGrid, ScanLine, User, X } from 'lucide-react';
+import React from 'react';
+import { Folder, Home, LayoutGrid, ScanLine, User, X } from 'lucide-react';
 import type { AppTab, Lang } from '../types/kagoj';
+import { triggerHaptic } from '../utils/haptics';
 import { COPY, type ThemeTokens } from '../utils/themeTokens';
 
 interface FloatingDockProps {
@@ -12,7 +13,7 @@ interface FloatingDockProps {
   onDismissMultiPageTip?: () => void;
   onSelectTab: (tab: AppTab) => void;
   onOpenScan: () => void;
-  onImportFiles: (files: FileList) => void;
+  onImportFiles?: (files: FileList) => void;
 }
 
 export const FloatingDock: React.FC<FloatingDockProps> = ({
@@ -24,132 +25,127 @@ export const FloatingDock: React.FC<FloatingDockProps> = ({
   onDismissMultiPageTip,
   onSelectTab,
   onOpenScan,
-  onImportFiles,
 }) => {
   const t = COPY[lang];
-  const quickImportRef = useRef<HTMLInputElement>(null);
 
-  const tabs: Array<{ id: AppTab; label: string; Icon: React.ElementType }> = [
+  const leftTabs: Array<{ id: AppTab; label: string; Icon: React.ElementType }> = [
     { id: 'home', label: t.navHome, Icon: Home },
     { id: 'files', label: t.navFiles, Icon: Folder },
+  ];
+
+  const rightTabs: Array<{ id: AppTab; label: string; Icon: React.ElementType }> = [
     { id: 'tools', label: t.navTools, Icon: LayoutGrid },
     { id: 'profile', label: t.navProfile, Icon: User },
   ];
 
+  const renderTabButton = ({ id, label, Icon }: { id: AppTab; label: string; Icon: React.ElementType }) => {
+    const active = activeTab === id;
+    return (
+      <button
+        key={id}
+        type="button"
+        onClick={() => {
+          triggerHaptic(10);
+          onSelectTab(id);
+        }}
+        aria-current={active ? 'page' : undefined}
+        className="apple-tactile active:scale-[0.96] transition-transform duration-150 min-h-[48px] py-1.5 px-1 rounded-2xl flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+        style={{
+          backgroundColor: active ? tokens.accentSoft : 'transparent',
+          color: active ? tokens.accent : tokens.muted,
+        }}
+      >
+        <Icon size={18} strokeWidth={active ? 2 : 1.75} />
+        <span className="text-[10.5px] font-medium leading-[1.6] whitespace-nowrap">
+          {label}
+        </span>
+      </button>
+    );
+  };
+
   return (
-    <div className="md:hidden fixed bottom-2.5 left-3 right-3 z-30 mx-auto max-w-[430px] flex flex-col items-center gap-2 pointer-events-none">
-      {/* First-time inline tooltip above Scan Now CTA */}
+    <div
+      className="md:hidden fixed left-3 right-3 z-30 mx-auto max-w-[440px] flex flex-col items-center gap-2 pointer-events-none"
+      style={{ bottom: 'calc(0.65rem + env(safe-area-inset-bottom, 0px))' }}
+    >
+      {/* First-time inline tooltip above sculpted glass dock */}
       {showMultiPageTip && activeTab === 'home' && (
         <div
           role="status"
-          className="pointer-events-auto kagoj-bx rounded-2xl px-3.5 py-2 flex items-center gap-2 text-xs font-bold max-w-[330px]"
+          className={`pointer-events-auto kagoj-bx kagoj-sheet-enter rounded-2xl px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-medium max-w-[360px] ${
+            liteMode ? '' : 'backdrop-blur-2xl backdrop-saturate-150'
+          }`}
           style={{
-            backgroundColor: '#111111',
-            color: tokens.lime,
-            borderColor: tokens.lime,
-            boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.pink}`,
+            backgroundColor: tokens.dockGlassBg,
+            color: tokens.text,
+            borderColor: tokens.inkBorder,
+            borderTopColor: tokens.specularBorderTop,
+            boxShadow: liteMode ? 'none' : tokens.ambientShadow,
           }}
         >
-          <span className="leading-snug flex-1">{t.tipHomeMultiPage}</span>
+          <span
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{ backgroundColor: tokens.accent }}
+            aria-hidden="true"
+          />
+          <span className="leading-[1.65] flex-1">{t.tipHomeMultiPage}</span>
           {onDismissMultiPageTip && (
             <button
               type="button"
-              onClick={onDismissMultiPageTip}
+              onClick={() => {
+                triggerHaptic(10);
+                onDismissMultiPageTip();
+              }}
               aria-label={t.actionClose}
-              className="shrink-0 h-7 px-2 rounded-full inline-flex items-center gap-1 text-[11px] font-bold bg-white/15 text-white cursor-pointer"
+              className="apple-tactile active:scale-[0.96] transition-transform duration-150 shrink-0 min-h-[36px] py-1.5 px-2.5 rounded-xl inline-flex items-center gap-1 text-[11px] font-medium leading-[1.6] cursor-pointer"
+              style={{ backgroundColor: tokens.iconBg, color: tokens.muted }}
             >
-              <X size={12} />
+              <X size={12} strokeWidth={1.75} />
               <span>{t.actionClose}</span>
             </button>
           )}
         </div>
       )}
 
-      {/* Floating Thumb-Zone Primary Action Bar: Scan Now + Gallery/PDF */}
-      <div className="pointer-events-auto flex items-center justify-center gap-2 w-full">
+      {/* Sculpted Frosted-Glass Pill Dock with Tactile Center Scan Trigger */}
+      <nav
+        aria-label="Mobile navigation dock"
+        className={`pointer-events-auto w-full rounded-3xl p-1.5 grid grid-cols-5 items-center gap-1 border transition-colors duration-200 ${
+          liteMode ? '' : 'backdrop-blur-2xl backdrop-saturate-150'
+        }`}
+        style={{
+          backgroundColor: tokens.dockGlassBg,
+          borderColor: tokens.inkBorder,
+          borderTopColor: tokens.specularBorderTop,
+          boxShadow: liteMode ? 'none' : tokens.ambientShadow,
+        }}
+      >
+        {leftTabs.map(renderTabButton)}
+
+        {/* Tactile Center Scan Trigger in Natural Android Thumb Zone */}
         <button
           type="button"
           onClick={() => {
+            triggerHaptic(12);
             onDismissMultiPageTip?.();
             onOpenScan();
           }}
-          className="kagoj-bx kagoj-bx-press min-h-[46px] px-5 rounded-full inline-flex items-center justify-center gap-2 text-sm font-bold cursor-pointer whitespace-nowrap"
+          aria-label={t.scanNow}
+          className="apple-tactile active:scale-[0.96] transition-transform duration-150 -mt-2 min-h-[52px] px-2 py-1.5 rounded-2xl flex flex-col items-center justify-center gap-0.5 cursor-pointer border"
           style={{
-            backgroundColor: tokens.lime,
-            color: '#111111',
-            borderColor: tokens.inkBorder,
-            boxShadow: liteMode ? 'none' : `4px 4px 0 ${tokens.shadowColor}`,
+            background: tokens.ctaBg,
+            color: tokens.accentText,
+            borderColor: tokens.accent,
+            boxShadow: liteMode ? 'none' : tokens.ctaShadow,
           }}
         >
-          <ScanLine size={18} strokeWidth={2.5} />
-          <span>{t.scanNow}</span>
+          <ScanLine size={20} strokeWidth={2} />
+          <span className="text-[10.5px] font-semibold leading-[1.6] whitespace-nowrap">
+            {lang === 'bn' ? 'স্ক্যান' : 'Scan'}
+          </span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            onDismissMultiPageTip?.();
-            quickImportRef.current?.click();
-          }}
-          className="kagoj-bx kagoj-bx-press min-h-[46px] px-4 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
-          style={{
-            backgroundColor: tokens.card,
-            color: tokens.text,
-            borderColor: tokens.inkBorder,
-            boxShadow: liteMode ? 'none' : `4px 4px 0 ${tokens.shadowColor}`,
-          }}
-        >
-          <ImagePlus size={16} strokeWidth={2.3} />
-          <span>{t.galleryPdfCta}</span>
-        </button>
-
-        <input
-          ref={quickImportRef}
-          type="file"
-          accept="image/*,application/pdf"
-          multiple
-          aria-label={t.galleryPdfCta}
-          className="hidden"
-          onChange={(e) => {
-            if (e.target.files && e.target.files.length > 0) {
-              onImportFiles(e.target.files);
-              e.target.value = '';
-            }
-          }}
-        />
-      </div>
-
-      {/* 4-Tab Labeled Bottom Navigation */}
-      <nav
-        aria-label="Mobile navigation dock"
-        className="pointer-events-auto w-full rounded-[22px] p-1.5 grid grid-cols-4 gap-1"
-        style={{
-          backgroundColor: tokens.dockBg,
-          border: `2px solid ${tokens.inkBorder}`,
-          boxShadow: liteMode ? 'none' : `4px 4px 0 ${tokens.dockShadow}`,
-        }}
-      >
-        {tabs.map(({ id, label, Icon }) => {
-          const active = activeTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onSelectTab(id)}
-              aria-current={active ? 'page' : undefined}
-              className="min-h-[46px] rounded-[16px] flex flex-col items-center justify-center gap-0.5 px-1 cursor-pointer transition-transform active:scale-95"
-              style={{
-                backgroundColor: active ? tokens.lime : 'transparent',
-                color: active ? '#111111' : '#FFFFFF',
-              }}
-            >
-              <Icon size={18} strokeWidth={2.3} />
-              <span className="text-[11px] font-bold leading-none whitespace-nowrap">
-                {label}
-              </span>
-            </button>
-          );
-        })}
+        {rightTabs.map(renderTabButton)}
       </nav>
     </div>
   );
