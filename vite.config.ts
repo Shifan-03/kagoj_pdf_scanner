@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    base: '/kagoj_pdf_scanner/',
     plugins: [
       react(),
       tailwindcss(),
