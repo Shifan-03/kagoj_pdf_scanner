@@ -1,0 +1,824 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpDown,
+  Check,
+  Layers,
+  Lock,
+  Minimize2,
+  Split,
+  Trash2,
+  Unlock,
+  Upload,
+} from 'lucide-react';
+import { PDFDocument } from 'pdf-lib';
+import type { DocRecord, Lang, QualityPreset, ToolType } from '../types/kagoj';
+import { processImageDataUrl } from '../utils/imageFilters';
+import {
+  buildPdfFromImages,
+  hashPassword,
+  mergePdfBytes,
+  qualityToJpegScale,
+  reorderAndDeletePdfBytes,
+  splitPdfBytes,
+  verifyPassword,
+} from '../utils/pdfEngine';
+import {
+  renderPdfPagesToDataUrls,
+  renderSinglePdfPageDataUrl,
+} from '../utils/pdfRenderer';
+import { COPY, formatBytes, formatPages, type ThemeTokens } from '../utils/themeTokens';
+
+interface PdfToolsViewProps {
+  tokens: ThemeTokens;
+  liteMode: boolean;
+  lang: Lang;
+  docs: DocRecord[];
+  activeTool: ToolType;
+  preselectedDocId?: string;
+  onSelectTool: (tool: ToolType) => void;
+  onAddDoc: (doc: DocRecord) => void;
+  onUpdateDoc: (doc: DocRecord) => void;
+  onOpenViewer: (doc: DocRecord) => void;
+  onShowToast: (msg: string) => void;
+}
+
+export const PdfToolsView: React.FC<PdfToolsViewProps> = ({
+  tokens,
+  liteMode,
+  lang,
+  docs,
+  activeTool,
+  preselectedDocId,
+  onSelectTool,
+  onAddDoc,
+  onUpdateDoc,
+  onOpenViewer,
+  onShowToast,
+}) => {
+  const t = COPY[lang];
+  const [selectedDocId, setSelectedDocId] = useState<string>(
+    preselectedDocId || docs[0]?.id || ''
+  );
+
+  // Merge state
+  const [mergeIds, setMergeIds] = useState<string[]>(() =>
+    docs.slice(0, 2).map((d) => d.id)
+  );
+  const [mergeName, setMergeName] = useState('Merged_Notes.pdf');
+
+  // Split state
+  const [splitMode, setSplitMode] = useState<'range' | 'single'>('range');
+  const [splitRange, setSplitRange] = useState('1-2');
+
+  // Compress state
+  const [compressQuality, setCompressQuality] = useState<QualityPreset>('low');
+  const [compressResult, setCompressResult] = useState<{
+    before: number;
+    after: number;
+    savedPct: number;
+    doc: DocRecord;
+  } | null>(null);
+
+  // Reorder/Delete state
+  const [pageOrder, setPageOrder] = useState<number[]>([]);
+
+  // Lock/Unlock state
+  const [pwInput, setPwInput] = useState('');
+  const [pwConfirm, setPwConfirm] = useState('');
+
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (preselectedDocId) setSelectedDocId(preselectedDocId);
+    else if (!docs.some((d) => d.id === selectedDocId) && docs[0]) {
+      setSelectedDocId(docs[0].id);
+    }
+  }, [preselectedDocId, docs, selectedDocId]);
+
+  const selectedDoc = docs.find((d) => d.id === selectedDocId) ?? docs[0];
+
+  useEffect(() => {
+    if (selectedDoc) {
+      setPageOrder(Array.from({ length: selectedDoc.pageCount }, (_, i) => i));
+      setSplitRange(selectedDoc.pageCount > 1 ? `1-${Math.min(2, selectedDoc.pageCount)}` : '1');
+    }
+    setErrorMsg(null);
+  }, [selectedDoc?.id, selectedDoc?.pageCount]);
+
+  const handleImportExternalPdf = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      for (const file of Array.from(files)) {
+        if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+          setErrorMsg('Please choose a valid .pdf file.');
+          continue;
+        }
+        const buf = new Uint8Array(await file.arrayBuffer());
+        const loaded = await PDFDocument.load(buf);
+        const count = loaded.getPageCount();
+        const { pageThumbnails } = await renderPdfPagesToDataUrls(buf, {
+          targetWidth: 1100,
+          maxPagesToRender: 35,
+        });
+        const doc: DocRecord = {
+          id: `pdf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: file.name,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          pageCount: count,
+          sizeBytes: buf.byteLength,
+          accentColor: tokens.sky,
+          isLocked: false,
+          pageThumbnails,
+          pdfBytes: buf,
+        };
+        onAddDoc(doc);
+        setSelectedDocId(doc.id);
+        setMergeIds((prev) => [...prev, doc.id]);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not load imported PDF.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toolTabs: Array<{ id: ToolType; label: string; color: string; Icon: React.ElementType }> = [
+    { id: 'merge', label: t.toolMergeTitle, color: tokens.sky, Icon: Layers },
+    { id: 'split', label: t.toolSplitTitle, color: tokens.orange, Icon: Split },
+    { id: 'compress', label: t.toolCompressTitle, color: tokens.violet, Icon: Minimize2 },
+    { id: 'reorder', label: lang === 'bn' ? 'পেজ সাজাও' : 'Reorder', color: tokens.lime, Icon: ArrowUpDown },
+    { id: 'lock', label: t.toolLockTitle, color: tokens.pink, Icon: Lock },
+  ];
+
+  // Action Handlers
+  const runMerge = async () => {
+    setErrorMsg(null);
+    const chosen = mergeIds
+      .map((id) => docs.find((d) => d.id === id))
+      .filter((d): d is DocRecord => Boolean(d));
+    if (chosen.length < 2) {
+      setErrorMsg(
+        lang === 'bn' ? 'মার্জ করতে অন্তত ২টি PDF বেছে নাও।' : 'Select at least 2 PDFs to merge.'
+      );
+      return;
+    }
+    setBusy(true);
+    try {
+      const { pdfBytes, pageCount } = await mergePdfBytes(
+        chosen.map((d) => d.pdfBytes),
+        mergeName
+      );
+      const thumbs = chosen.flatMap((d) => d.pageThumbnails);
+      const finalName = mergeName.trim().toLowerCase().endsWith('.pdf')
+        ? mergeName.trim()
+        : `${mergeName.trim() || 'Merged'}.pdf`;
+      const created: DocRecord = {
+        id: `merge-${Date.now()}`,
+        title: finalName,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        pageCount,
+        sizeBytes: pdfBytes.byteLength,
+        accentColor: tokens.sky,
+        isLocked: false,
+        pageThumbnails: thumbs,
+        pdfBytes,
+      };
+      onAddDoc(created);
+      onShowToast(t.toastReady);
+      onOpenViewer(created);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Merge failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runSplit = async () => {
+    if (!selectedDoc) return;
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      const results = await splitPdfBytes(selectedDoc.pdfBytes, splitMode, splitRange);
+      const baseTitle = selectedDoc.title.replace(/\.pdf$/i, '');
+      const createdDocs: DocRecord[] = [];
+      for (let i = 0; i < results.length; i++) {
+        const r = results[i];
+        const thumbs: string[] = [];
+        for (const idx of r.pageIndices) {
+          const existing = selectedDoc.pageThumbnails[idx];
+          thumbs.push(
+            existing || (await renderSinglePdfPageDataUrl(selectedDoc.pdfBytes, idx + 1, 1100))
+          );
+        }
+        createdDocs.push({
+          id: `split-${Date.now()}-${i}`,
+          title: `${baseTitle}_${r.labelSuffix}.pdf`,
+          createdAt: Date.now() + i,
+          updatedAt: Date.now() + i,
+          pageCount: r.pageIndices.length,
+          sizeBytes: r.pdfBytes.byteLength,
+          accentColor: tokens.orange,
+          isLocked: false,
+          pageThumbnails: thumbs,
+          pdfBytes: r.pdfBytes,
+        });
+      }
+      createdDocs.forEach((d) => onAddDoc(d));
+      onShowToast(
+        lang === 'bn'
+          ? `${createdDocs.length}টি স্প্লিট PDF তৈরি হয়েছে!`
+          : `Created ${createdDocs.length} split PDF(s)!`
+      );
+      if (createdDocs[0]) onOpenViewer(createdDocs[0]);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Split failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runCompress = async () => {
+    if (!selectedDoc) return;
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      const { jpegQuality, maxWidth } = qualityToJpegScale(compressQuality);
+      const reencoded: string[] = [];
+      for (let i = 0; i < selectedDoc.pageCount; i++) {
+        const srcImg =
+          selectedDoc.pageThumbnails[i] ||
+          (await renderSinglePdfPageDataUrl(selectedDoc.pdfBytes, i + 1, 1200));
+        const res = await processImageDataUrl(srcImg, {
+          mode: 'original',
+          brightness: 0,
+          contrast: 0,
+          rotation: 0,
+          crop: { x: 0, y: 0, w: 1, h: 1 },
+          maxWidth: Math.min(maxWidth, compressQuality === 'low' ? 760 : maxWidth),
+          quality: compressQuality === 'low' ? 0.34 : jpegQuality,
+        });
+        reencoded.push(res.dataUrl);
+      }
+      const compressedBytes = await buildPdfFromImages(reencoded, {
+        title: `${selectedDoc.title.replace(/\.pdf$/i, '')} (Compressed)`,
+      });
+      const before = selectedDoc.sizeBytes;
+      const after = compressedBytes.byteLength;
+      const savedPct = before > after ? Math.round(((before - after) / before) * 100) : 0;
+
+      const compressedDoc: DocRecord = {
+        id: `comp-${Date.now()}`,
+        title: `${selectedDoc.title.replace(/\.pdf$/i, '')}_compressed.pdf`,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        pageCount: selectedDoc.pageCount,
+        sizeBytes: after,
+        accentColor: tokens.violet,
+        isLocked: false,
+        pageThumbnails: reencoded,
+        pdfBytes: compressedBytes,
+      };
+      onAddDoc(compressedDoc);
+      setCompressResult({ before, after, savedPct, doc: compressedDoc });
+      onShowToast(t.toastReady);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Compression failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runReorderSave = async () => {
+    if (!selectedDoc) return;
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      const rebuilt = await reorderAndDeletePdfBytes(selectedDoc.pdfBytes, pageOrder);
+      const nextThumbs = pageOrder.map((idx) => selectedDoc.pageThumbnails[idx]);
+      const updated: DocRecord = {
+        ...selectedDoc,
+        updatedAt: Date.now(),
+        pageCount: pageOrder.length,
+        sizeBytes: rebuilt.byteLength,
+        pageThumbnails: nextThumbs,
+        pdfBytes: rebuilt,
+      };
+      onUpdateDoc(updated);
+      onShowToast(t.toastReady);
+      onOpenViewer(updated);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not update pages');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runLockToggle = async () => {
+    if (!selectedDoc) return;
+    setErrorMsg(null);
+    if (!selectedDoc.isLocked) {
+      if (pwInput.length < 4) {
+        setErrorMsg(lang === 'bn' ? 'কমপক্ষে ৪ অক্ষরের পাসওয়ার্ড দাও।' : 'Use at least 4 characters.');
+        return;
+      }
+      if (pwInput !== pwConfirm) {
+        setErrorMsg(lang === 'bn' ? 'পাসওয়ার্ড দুটি মেলেনি।' : 'Passwords do not match.');
+        return;
+      }
+      const passwordHash = await hashPassword(pwInput);
+      onUpdateDoc({ ...selectedDoc, isLocked: true, passwordHash, updatedAt: Date.now() });
+      setPwInput('');
+      setPwConfirm('');
+      onShowToast(lang === 'bn' ? 'PDF লক করা হয়েছে!' : 'PDF password-locked!');
+    } else {
+      const valid = await verifyPassword(pwInput, selectedDoc.passwordHash);
+      if (!valid) {
+        setErrorMsg(lang === 'bn' ? 'ভুল পাসওয়ার্ড!' : 'Incorrect password.');
+        return;
+      }
+      onUpdateDoc({ ...selectedDoc, isLocked: false, passwordHash: undefined, updatedAt: Date.now() });
+      setPwInput('');
+      onShowToast(lang === 'bn' ? 'PDF আনলক করা হয়েছে!' : 'PDF unlocked!');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight" style={{ color: tokens.text }}>
+            {t.toolsHeading}
+          </h1>
+          <p className="text-xs sm:text-sm" style={{ color: tokens.muted }}>
+            {lang === 'bn'
+              ? 'সব PDF টুল ১০০% অফলাইন — ডিভাইসেই প্রসেস হয়।'
+              : 'All 5 PDF tools run offline on your device.'}
+          </p>
+        </div>
+
+        <label
+          className="kagoj-bx kagoj-bx-press h-10 px-4 rounded-full text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+          style={{
+            backgroundColor: tokens.sun,
+            color: '#111111',
+            borderColor: tokens.inkBorder,
+            boxShadow: liteMode ? 'none' : `2px 2px 0 ${tokens.shadowColor}`,
+          }}
+        >
+          <Upload size={15} />
+          {lang === 'bn' ? 'বাইরের PDF আনো' : 'Upload PDF'}
+          <input
+            type="file"
+            accept="application/pdf"
+            multiple
+            className="hidden"
+            onChange={(e) => handleImportExternalPdf(e.target.files)}
+          />
+        </label>
+      </div>
+
+      {/* Tool Selector Chips */}
+      <div className="flex flex-wrap gap-2">
+        {toolTabs.map(({ id, label, color, Icon }) => {
+          const active = activeTool === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => onSelectTool(id)}
+              className="kagoj-bx kagoj-bx-press h-11 px-4 rounded-full text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              style={{
+                backgroundColor: active ? color : tokens.card,
+                color: active ? '#111111' : tokens.text,
+                borderColor: tokens.inkBorder,
+                boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+              }}
+            >
+              <Icon size={16} strokeWidth={2.4} />
+              {label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Active Tool Workbench */}
+      <div
+        className="kagoj-bx rounded-[26px] p-5 sm:p-6 space-y-5"
+        style={{
+          backgroundColor: tokens.card,
+          borderColor: tokens.inkBorder,
+          boxShadow: liteMode ? 'none' : `5px 5px 0 ${tokens.shadowColor}`,
+        }}
+      >
+        {/* Document picker for single-doc tools */}
+        {activeTool !== 'merge' && (
+          <div className="space-y-2">
+            <label className="text-xs font-bold uppercase tracking-wider block" style={{ color: tokens.muted }}>
+              {lang === 'bn' ? 'ডকুমেন্ট বেছে নাও' : 'Select Document'}
+            </label>
+            <select
+              value={selectedDoc?.id ?? ''}
+              onChange={(e) => setSelectedDocId(e.target.value)}
+              className="kagoj-bx w-full h-11 px-4 rounded-full text-sm font-bold cursor-pointer"
+              style={{
+                backgroundColor: tokens.cardAlt,
+                color: tokens.text,
+                borderColor: tokens.inkBorder,
+              }}
+            >
+              {docs.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.title} ({formatPages(d.pageCount, lang)} · {formatBytes(d.sizeBytes, lang)})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* MERGE TOOL */}
+        {activeTool === 'merge' && (
+          <div className="space-y-4">
+            <h2 className="text-xl font-bold">
+              {t.toolMergeTitle} · {t.toolMergeSub}
+            </h2>
+            <div className="space-y-2">
+              {docs.map((doc) => {
+                const checked = mergeIds.includes(doc.id);
+                return (
+                  <label
+                    key={doc.id}
+                    className="kagoj-bx rounded-2xl p-3 flex items-center justify-between gap-3 cursor-pointer"
+                    style={{
+                      backgroundColor: checked ? tokens.sky + '33' : tokens.cardAlt,
+                      borderColor: tokens.inkBorder,
+                    }}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          if (e.target.checked) setMergeIds((prev) => [...prev, doc.id]);
+                          else setMergeIds((prev) => prev.filter((id) => id !== doc.id));
+                        }}
+                        className="w-5 h-5 accent-[#111111]"
+                      />
+                      <span className="font-bold text-sm truncate">{doc.title}</span>
+                    </div>
+                    <span className="text-xs tabular-nums shrink-0" style={{ color: tokens.muted }}>
+                      {formatPages(doc.pageCount, lang)}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-xs font-bold">{lang === 'bn' ? 'নতুন ফাইলের নাম' : 'Output File Name'}</span>
+              <input
+                type="text"
+                value={mergeName}
+                onChange={(e) => setMergeName(e.target.value)}
+                className="kagoj-bx w-full h-11 px-4 rounded-full text-sm font-medium"
+                style={{ backgroundColor: tokens.cardAlt, color: tokens.text, borderColor: tokens.inkBorder }}
+              />
+            </label>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={runMerge}
+              className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              style={{
+                backgroundColor: tokens.sky,
+                color: '#111111',
+                borderColor: tokens.inkBorder,
+                boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+              }}
+            >
+              <Layers size={17} />
+              {busy ? 'Merging...' : lang === 'bn' ? `মার্জ করো (${mergeIds.length} টি)` : `Merge ${mergeIds.length} PDFs`}
+            </button>
+          </div>
+        )}
+
+        {/* SPLIT TOOL */}
+        {activeTool === 'split' && selectedDoc && (
+          <div className="space-y-4">
+            <h2 className="text-xl font-bold">
+              {t.toolSplitTitle} · {t.toolSplitSub}
+            </h2>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setSplitMode('range')}
+                className="kagoj-bx h-10 px-4 rounded-full text-xs font-bold cursor-pointer"
+                style={{
+                  backgroundColor: splitMode === 'range' ? tokens.orange : tokens.cardAlt,
+                  color: splitMode === 'range' ? '#111111' : tokens.text,
+                  borderColor: tokens.inkBorder,
+                }}
+              >
+                {lang === 'bn' ? 'পেজ রেঞ্জ (যেমন 1-2)' : 'Page Range (e.g. 1-2)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSplitMode('single')}
+                className="kagoj-bx h-10 px-4 rounded-full text-xs font-bold cursor-pointer"
+                style={{
+                  backgroundColor: splitMode === 'single' ? tokens.orange : tokens.cardAlt,
+                  color: splitMode === 'single' ? '#111111' : tokens.text,
+                  borderColor: tokens.inkBorder,
+                }}
+              >
+                {lang === 'bn' ? 'প্রতি পেজ আলাদা PDF' : 'Split Into Single Pages'}
+              </button>
+            </div>
+
+            {splitMode === 'range' && (
+              <label className="block space-y-1">
+                <span className="text-xs font-bold">
+                  {lang === 'bn'
+                    ? `কোন পেজগুলো নেবে? (মোট ${selectedDoc.pageCount} পেজ)`
+                    : `Pages to extract (1–${selectedDoc.pageCount})`}
+                </span>
+                <input
+                  type="text"
+                  value={splitRange}
+                  onChange={(e) => setSplitRange(e.target.value)}
+                  placeholder="1-2, 4"
+                  className="kagoj-bx w-full h-11 px-4 rounded-full text-sm font-medium"
+                  style={{ backgroundColor: tokens.cardAlt, color: tokens.text, borderColor: tokens.inkBorder }}
+                />
+              </label>
+            )}
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={runSplit}
+              className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              style={{
+                backgroundColor: tokens.orange,
+                color: '#111111',
+                borderColor: tokens.inkBorder,
+                boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+              }}
+            >
+              <Split size={17} />
+              {busy ? 'Splitting...' : lang === 'bn' ? 'PDF ভাগ করো' : 'Split PDF'}
+            </button>
+          </div>
+        )}
+
+        {/* COMPRESS TOOL */}
+        {activeTool === 'compress' && selectedDoc && (
+          <div className="space-y-4">
+            <h2 className="text-xl font-bold">
+              {t.toolCompressTitle} · {t.toolCompressSub}
+            </h2>
+            <div className="grid grid-cols-3 gap-2">
+              {([
+                { id: 'low', title: lang === 'bn' ? 'বেশি কমপ্রেস' : 'High (Tiny)' },
+                { id: 'medium', title: lang === 'bn' ? 'ব্যালেন্সড' : 'Medium' },
+                { id: 'high', title: lang === 'bn' ? 'হালকা কমপ্রেস' : 'Light (Sharp)' },
+              ] as const).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setCompressQuality(p.id)}
+                  className="kagoj-bx h-11 px-2 rounded-full text-xs font-bold cursor-pointer"
+                  style={{
+                    backgroundColor: compressQuality === p.id ? tokens.violet : tokens.cardAlt,
+                    color: compressQuality === p.id ? '#111111' : tokens.text,
+                    borderColor: tokens.inkBorder,
+                  }}
+                >
+                  {p.title}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={runCompress}
+              className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              style={{
+                backgroundColor: tokens.violet,
+                color: '#111111',
+                borderColor: tokens.inkBorder,
+                boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+              }}
+            >
+              <Minimize2 size={17} />
+              {busy ? 'Compressing...' : lang === 'bn' ? 'সাইজ কমাও' : 'Compress Now'}
+            </button>
+
+            {compressResult && (
+              <div
+                className="kagoj-bx rounded-[22px] p-4 space-y-2"
+                style={{
+                  backgroundColor: tokens.violet,
+                  color: '#111111',
+                  borderColor: '#111111',
+                }}
+              >
+                <div className="text-xs font-bold tracking-wider uppercase">COMPRESSED</div>
+                <div className="text-2xl font-bold tracking-tight tabular-nums">
+                  {formatBytes(compressResult.before, lang)} →{' '}
+                  {formatBytes(compressResult.after, lang)}
+                </div>
+                <div className="h-4 rounded-full bg-white border-2 border-[#111111] overflow-hidden">
+                  <div
+                    className="h-full bg-[#111111]"
+                    style={{
+                      width: `${Math.max(10, Math.min(100, 100 - compressResult.savedPct))}%`,
+                    }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-xs font-bold pt-1">
+                  <span>Saved {compressResult.savedPct}%</span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenViewer(compressResult.doc)}
+                    className="underline cursor-pointer"
+                  >
+                    Open compressed PDF →
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* REORDER / DELETE PAGES TOOL */}
+        {activeTool === 'reorder' && selectedDoc && (
+          <div className="space-y-4">
+            <h2 className="text-xl font-bold">
+              {t.toolReorderTitle} · {t.toolReorderSub}
+            </h2>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {pageOrder.map((origIdx, pos) => (
+                <div
+                  key={`${origIdx}-${pos}`}
+                  className="kagoj-bx rounded-2xl p-2 space-y-2"
+                  style={{ backgroundColor: tokens.cardAlt, borderColor: tokens.inkBorder }}
+                >
+                  <div className="h-28 rounded-xl overflow-hidden border border-black/15 bg-white">
+                    {selectedDoc.pageThumbnails[origIdx] && (
+                      <img
+                        src={selectedDoc.pageThumbnails[origIdx]}
+                        alt={`Page ${origIdx + 1}`}
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <button
+                      type="button"
+                      disabled={pos === 0}
+                      aria-label={`Move page ${origIdx + 1} left`}
+                      onClick={() =>
+                        setPageOrder((prev) => {
+                          const next = [...prev];
+                          [next[pos - 1], next[pos]] = [next[pos], next[pos - 1]];
+                          return next;
+                        })
+                      }
+                      className="w-7 h-7 rounded-full flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowLeft size={14} />
+                    </button>
+                    <span className="text-xs font-bold tabular-nums">p.{origIdx + 1}</span>
+                    <button
+                      type="button"
+                      disabled={pos === pageOrder.length - 1}
+                      aria-label={`Move page ${origIdx + 1} right`}
+                      onClick={() =>
+                        setPageOrder((prev) => {
+                          const next = [...prev];
+                          [next[pos + 1], next[pos]] = [next[pos], next[pos + 1]];
+                          return next;
+                        })
+                      }
+                      className="w-7 h-7 rounded-full flex items-center justify-center disabled:opacity-30 cursor-pointer"
+                    >
+                      <ArrowRight size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pageOrder.length <= 1}
+                      aria-label={`Remove page ${origIdx + 1}`}
+                      onClick={() =>
+                        setPageOrder((prev) => prev.filter((_, idx) => idx !== pos))
+                      }
+                      className="w-7 h-7 rounded-full flex items-center justify-center text-rose-500 disabled:opacity-30 cursor-pointer"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={runReorderSave}
+              className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+              style={{
+                backgroundColor: tokens.lime,
+                color: '#111111',
+                borderColor: tokens.inkBorder,
+                boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+              }}
+            >
+              <Check size={17} />
+              {lang === 'bn' ? 'নতুন অর্ডার সেভ করো' : 'Save Page Order'}
+            </button>
+          </div>
+        )}
+
+        {/* LOCK / UNLOCK TOOL */}
+        {activeTool === 'lock' && selectedDoc && (
+          <div className="space-y-4">
+            <h2 className="text-xl font-bold flex items-center gap-2">
+              {selectedDoc.isLocked ? <Unlock size={20} /> : <Lock size={20} />}
+              {selectedDoc.isLocked
+                ? lang === 'bn'
+                  ? 'PDF আনলক করো'
+                  : 'Unlock Protected PDF'
+                : lang === 'bn'
+                ? 'পাসওয়ার্ড দিয়ে লক করো'
+                : 'Lock PDF with Password'}
+            </h2>
+
+            <div className="space-y-3 max-w-md">
+              <input
+                type="password"
+                value={pwInput}
+                onChange={(e) => setPwInput(e.target.value)}
+                placeholder={
+                  selectedDoc.isLocked
+                    ? lang === 'bn'
+                      ? 'বর্তমান পাসওয়ার্ড দাও'
+                      : 'Enter current password'
+                    : lang === 'bn'
+                    ? 'নতুন পাসওয়ার্ড (কমপক্ষে ৪ অক্ষর)'
+                    : 'New password (min 4 chars)'
+                }
+                className="kagoj-bx w-full h-11 px-4 rounded-full text-sm font-medium"
+                style={{ backgroundColor: tokens.cardAlt, color: tokens.text, borderColor: tokens.inkBorder }}
+              />
+              {!selectedDoc.isLocked && (
+                <input
+                  type="password"
+                  value={pwConfirm}
+                  onChange={(e) => setPwConfirm(e.target.value)}
+                  placeholder={lang === 'bn' ? 'পাসওয়ার্ড আবার লেখো' : 'Confirm password'}
+                  className="kagoj-bx w-full h-11 px-4 rounded-full text-sm font-medium"
+                  style={{ backgroundColor: tokens.cardAlt, color: tokens.text, borderColor: tokens.inkBorder }}
+                />
+              )}
+
+              <button
+                type="button"
+                onClick={runLockToggle}
+                className="kagoj-bx kagoj-bx-press h-12 px-6 rounded-full text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+                style={{
+                  backgroundColor: tokens.pink,
+                  color: '#111111',
+                  borderColor: tokens.inkBorder,
+                  boxShadow: liteMode ? 'none' : `3px 3px 0 ${tokens.shadowColor}`,
+                }}
+              >
+                {selectedDoc.isLocked ? <Unlock size={16} /> : <Lock size={16} />}
+                {selectedDoc.isLocked
+                  ? lang === 'bn'
+                    ? 'আনলক করো'
+                    : 'Unlock PDF'
+                  : lang === 'bn'
+                  ? 'লক সেট করো'
+                  : 'Lock PDF'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {errorMsg && (
+          <p role="alert" className="text-sm font-bold text-rose-500">
+            {errorMsg}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,6 @@
+{
+  "name": "Kagoj — Student PDF Scanner",
+  "description": "Free, ad-free, offline-first Gen Z PDF scanner & toolkit for students in Bangladesh.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
